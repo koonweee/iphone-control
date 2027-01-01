@@ -65,7 +65,7 @@ async def run():
 
         async def step(**action):
             video.check()
-            print(json.dumps(dict(action=action, **video.binding)), flush=True)
+            print(json.dumps(dict(action=action, revision=cfg["revision"], **video.binding)), flush=True)
             assert json.loads(await asyncio.to_thread(input))["outcome"] == "executed"
 
         if mode.startswith("help-"):
@@ -73,14 +73,14 @@ async def run():
             if cfg["handoffs"] < 2:
                 instruction = "Please sign in to the test store." if not cfg["handoffs"] else ""
                 print(
-                    json.dumps(dict(status="assistance", help=instruction, **video.binding)),
+                    json.dumps(dict(status="assistance", help=instruction, revision=cfg["revision"], **video.binding)),
                     flush=True,
                 )
                 return
             assert cfg["previous_help"] == "User input required."
             await step(type="tap", x=860, y=91)
             print(
-                json.dumps(dict(report="resumed", status="reported", **video.binding)),
+                json.dumps(dict(report="resumed", status="reported", revision=cfg["revision"], **video.binding)),
                 flush=True,
             )
             return
@@ -118,7 +118,7 @@ async def run():
         text = " ".join(w for w, _ in await read())
         assert all(s in text for s in ("8404", "Sage", "750", "Delivered", "54.80"))
         print(
-            json.dumps(dict(status="reported", report=text, **video.binding)),
+            json.dumps(dict(status="reported", report=text, revision=cfg["revision"], **video.binding)),
             flush=True,
         )
 

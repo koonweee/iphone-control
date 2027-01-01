@@ -99,6 +99,55 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             live=self.live,
         )
 
+    async def test_steer_interrupts_sleep_and_discards_queued_input(self):
+        task = asyncio.create_task(self.execute([sleep(5000),
+            dict(type="computer.text", text="obsolete"), finish]))
+        await self.live.started.wait()
+        session = self.live.session
+        async with asyncio.timeout(1):
+            while not session._interrupts:
+                await asyncio.sleep(0)
+            self.p.display.correction = (1, "New objective")
+            self.p.display.steered.set()
+            while not session._pending:
+                await asyncio.sleep(0)
+            key, submission = session._pending
+            session._accept(SimpleNamespace(client_event_id=key, submission_id=submission))
+            session.feed(dict(type="computer.text", text="updated"),
+                         ink("FINAL: corrected"), unstamped=True)
+            result = await task
+        self.assertEqual(result["report"], "FINAL: corrected")
+        self.p.step.assert_awaited_once_with({"type":"type", "text":"updated"})
+
+    async def test_steer_during_input_drains_ack_once_before_corrected_action(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def step(action):
+            entered.set()
+            await release.wait()
+            return 2.0
+
+        self.p.step.side_effect = step
+        task = asyncio.create_task(self.execute([
+            dict(type="computer.text", text="in-flight"),
+            dict(type="computer.text", text="obsolete")]))
+        async with asyncio.timeout(1):
+            await entered.wait()
+            session = self.live.session
+            self.p.display.correction = (1, "Revised objective")
+            self.p.display.steered.set()
+            while not session._pending:
+                await asyncio.sleep(0)
+            key, submission = session._pending
+            session._accept(SimpleNamespace(client_event_id=key, submission_id=submission))
+            session.feed(dict(type="computer.text", text="new"), finish, unstamped=True)
+            await asyncio.sleep(0)
+            self.assertEqual(self.p.step.await_count, 1)
+            release.set()
+            result = await task
+        self.assertEqual(result["report"], "FINAL: verified")
+        self.assertEqual([c.args[0]["text"] for c in self.p.step.await_args_list],
+                         ["in-flight", "new"])
+
     async def test_clipboard_is_explicit_and_preserves_lines(self):
         task = asyncio.create_task(self.execute())
         await self.live.started.wait()

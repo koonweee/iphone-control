@@ -272,6 +272,7 @@ impl Link {
         key: String,
         stream: String,
         secret: String,
+        mut objective: watch::Receiver<(u64, String)>,
     ) -> Result<()> {
         let (socket, _) = listener.accept().await?;
         drop(listener);
@@ -292,7 +293,18 @@ impl Link {
             "video refused"
         );
         socket.write_all(&ack).await?;
-        while self.frames.changed().await.is_ok() {
+        loop {
+            tokio::select! {
+                biased;
+                changed = objective.changed() => {
+                    if changed.is_err() {break;}
+                    let update = serde_json::to_vec(&*objective.borrow_and_update())?;
+                    socket.write_all(format!("steer {}\n",update.len()).as_bytes()).await?;
+                    socket.write_all(&update).await?;
+                    continue;
+                }
+                changed = self.frames.changed() => if changed.is_err(){break;},
+            }
             let frame = self.frames.borrow_and_update().clone();
             if !frame.is_empty() {
                 socket.write_all(&frame).await?;

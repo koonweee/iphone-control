@@ -34,6 +34,14 @@ struct Goal {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct Steer {
+    request_id: String,
+    /// Complete revised objective including unchanged limits, destination and evidence. Replaces the previous instruction.
+    #[schemars(length(min = 1, max = 8192))]
+    instruction: String,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct TicketId {
     request_id: String,
 }
@@ -92,6 +100,21 @@ impl Skydive {
         self.request(ctx, goal).await
     }
 
+    /// Immediately redirect an existing request when the owner corrects it, even during a wait. No new approval, expanded permissions, undo or replay. Queued means received by relay only. Keep waiting on the same ID.
+    #[tool(annotations(
+        read_only_hint = false,
+        destructive_hint = true,
+        idempotent_hint = false,
+        open_world_hint = true
+    ))]
+    async fn iphone_steer_control(
+        &self,
+        ctx: CallerContext,
+        Parameters(p): Parameters<Steer>,
+    ) -> Reply {
+        self.gate.steer(ctx, p)
+    }
+
     /// Wait through startup, execution and assistance for a terminal result or 20 seconds total. Repeat immediately with the same ID for awaiting_owner, starting or ready (executing). Stop on completed, reported, incomplete, confirmation_required, expired, cancelled or failed. Never resend.
     #[tool(annotations(
         read_only_hint = true,
@@ -125,7 +148,7 @@ impl Skydive {
 #[tool_handler(router=self.tool_router)]
 impl ServerHandler for Skydive {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Request once, tell owner to tap the notification or approve in iPhone Control, then immediately wait repeatedly on the same ID until terminal. Execution starts automatically. Skydive chooses and opens apps from the objective. Return to ChatGPT by default unless the result must remain visible. Keep waiting during owner assistance. Incomplete reports are not success. Never retry a failed delegation automatically.")
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Request once, tell owner to tap the notification or approve in iPhone Control, then immediately wait repeatedly on the same ID until terminal. On a correction immediately use iphone_steer_control with the same ID and complete revised objective, then keep waiting. Execution starts automatically. Skydive chooses and opens apps from the objective. Return to ChatGPT by default unless the result must remain visible. Keep waiting during owner assistance. Incomplete reports are not success. Never retry a failed delegation automatically.")
     }
 }
 
@@ -164,7 +187,11 @@ async fn execute(
     pool: Pool,
     stats: &mut Stats,
     budget: &approval::Budget,
+    ticket: &approval::Shared,
 ) -> Reply {
+    let Some(mut objective) = ticket.lock().unwrap().updates() else {
+        return stats.failure();
+    };
     phone.progress(
         "starting",
         Some("Attended task"),
@@ -189,6 +216,7 @@ async fn execute(
         let mut handoffs = 0u32;
         let mut previous_help = String::new();
         'segment: loop {
+            let (revision, instruction) = objective.borrow_and_update().clone();
             let stream = Uuid::new_v4().to_string();
             stats.at("video", "video_setup_failed");
             let mut pump = tokio::task::JoinSet::new();
@@ -197,10 +225,16 @@ async fn execute(
                 let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
                 let port = listener.local_addr()?.port();
                 let secret = Uuid::new_v4().to_string();
-                pump.spawn(link.video(listener, key.clone(), stream.to_string(), secret.clone()));
+                pump.spawn(link.video(
+                    listener,
+                    key.clone(),
+                    stream.to_string(),
+                    secret.clone(),
+                    objective.clone(),
+                ));
                 ("127.0.0.1".to_owned(), port, secret)
             };
-            let config = json!({"execution_seconds":crate::EXECUTION_SECONDS,"instruction":goal.instruction,"ip":ip,"port":port,"key":secret,"previous_help":previous_help,"handoffs":handoffs,"used":stats.submitted - stats.rejected,"stream":stream});
+            let config = json!({"execution_seconds":crate::EXECUTION_SECONDS,"instruction":instruction,"revision":revision,"ip":ip,"port":port,"key":secret,"previous_help":previous_help,"handoffs":handoffs,"used":stats.submitted - stats.rejected,"stream":stream});
             writer.write_all(format!("{config}\n").as_bytes()).await?;
             loop {
                 let index = stats.submitted;
@@ -209,6 +243,14 @@ async fn execute(
                 stats.at("worker", "invalid_message");
                 ensure!(line.len() <= 65536, "Worker message too long");
                 let value: Value = serde_json::from_str(&line)?;
+                if let Some(rev) = value["steer_accepted"].as_u64() {
+                    worker::record(
+                        stats.session,
+                        "steer_accepted",
+                        json!({"revision":rev,"receipt_ms":value["receipt_ms"].as_u64()}),
+                    );
+                    continue;
+                }
                 if let Some(events) = value["rtc"].as_array() {
                     for event in events.iter().take(17) {
                         worker::record(
@@ -233,6 +275,21 @@ async fn execute(
                 }
                 let current = value["stream"].as_str().context("Missing screen binding")?;
                 Uuid::parse_str(current)?;
+                // Never dispatch a proposal overtaken on the way out of the worker.
+                let rev = value["revision"]
+                    .as_u64()
+                    .context("Missing objective revision")?;
+                if rev != objective.borrow().0 {
+                    if value.get("action").is_some() {
+                        worker::record(stats.session, "steer_skipped", json!({"revision":rev}));
+                        writer
+                            .write_all(b"{\"outcome\":\"rejected\",\"reason\":\"superseded\"}\n")
+                            .await?;
+                        continue;
+                    }
+                    stats.at("worker", "steer_too_late");
+                    bail!("Objective changed during completion");
+                }
                 if let Some(help) = value["help"].as_str() {
                     ensure!(value["status"] == "assistance", "invalid assistance");
                     stats.require_capacity()?;
@@ -268,6 +325,12 @@ async fn execute(
                     continue 'segment;
                 }
                 if let Some(report) = value["report"].as_str() {
+                    stats.at("worker", "steer_too_late");
+                    ensure!(
+                        ticket.lock().unwrap().finish_objective(rev),
+                        "Late correction"
+                    );
+                    stats.at("worker", "invalid_message");
                     let status = value["status"].as_str().context("Invalid status")?;
                     stats.terminal = match status {
                         "reported" if !report.trim().is_empty() => approval::Phase::Completed,
@@ -346,6 +409,13 @@ async fn execute(
                     );
                 }
                 stats.log("gesture_submitted");
+                if rev > 0 {
+                    worker::record(
+                        stats.session,
+                        "steered_input",
+                        json!({"revision":rev,"submission":stats.submitted}),
+                    );
+                }
                 let sample = link.frame_stages();
                 let sent = Instant::now();
                 let ack = phone.stream_input(&input, current).await?;

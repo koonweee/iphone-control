@@ -27,7 +27,12 @@ starting or ready. Each call waits through intermediate states for a final resul
 after approval and runner readiness, even between calls. Never send a second
 request or switch tools to start the task. Keep the ID private.
 
-If the owner changes their mind call iphone_cancel_control with the same ID.
+When the owner corrects a pending or active task, immediately call
+iphone_steer_control with the same request_id and the complete revised objective.
+Preserve unchanged constraints. Do not expand permissions or repeat completed
+actions. Queued means the relay received the correction. Keep waiting on the
+same ID and verify the revised outcome. If the owner asks to stop, call
+iphone_cancel_control instead.
 Stop waiting on expired, failed, cancelled or a final report. Explain the outcome.
 Never infer the phone is locked from silence. Never replay uncertain actions.
 During assistance, keep waiting on the same request. The owner has 30 seconds

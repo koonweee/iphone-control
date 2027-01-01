@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "iphone-skydive",
-  "version": "3.7.0",
+  "version": "3.8.0",
   "description": "Control your iPhone across apps with Skydive and return a report and the final screen.",
   "extensions": {
     "com.openai": {

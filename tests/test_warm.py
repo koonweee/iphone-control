@@ -104,6 +104,7 @@ class WarmWorker(unittest.TestCase):
                 + json.dumps(
                     {
                         "instruction": "test",
+                        "revision": 1 if i == 1 else 0,
                         "execution_seconds": 180,
                         "stream": i,
                     }
@@ -126,6 +127,7 @@ class WarmWorker(unittest.TestCase):
             self.assertEqual(results[::3], ["ready", "ready"])
             self.assertEqual(results[2::3], ["idle", "idle"])
             self.assertEqual([json.loads(r)["stream"] for r in results[1::3]], [1, 2])
+            self.assertEqual([json.loads(r)["revision"] for r in results[1::3]], [1, 0])
             self.assertEqual(tokens, ["first", "second"])
             self.assertTrue(all(ref() is None for ref in refs))
 
@@ -145,7 +147,7 @@ class WarmWorker(unittest.TestCase):
             phone.continuous.session = SimpleNamespace(timing=SimpleNamespace(rows=rows), rtc_events=[], rtc_cause=None)
             raise ValueError("action validation failed")
 
-        cfg = dict(instruction="private", execution_seconds=180)
+        cfg = dict(instruction="private", execution_seconds=180, revision=0)
         output = StringIO()
         with (
             patch.object(sys, "argv", ["phone.py"]),

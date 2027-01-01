@@ -135,7 +135,7 @@ impl Phase {
     }
 }
 
-struct Ticket {
+pub(super) struct Ticket {
     alert: String,
     session: Uuid,
     created: Clock,
@@ -149,6 +149,7 @@ struct Ticket {
     until: Clock,
     phase: Phase,
     changes: watch::Sender<Phase>,
+    objective: Option<watch::Sender<(u64, String)>>,
     result: Option<Reply>,
     ready: Option<Clock>,
     tap_ms: Option<u64>,
@@ -156,7 +157,7 @@ struct Ticket {
     execution_owned: bool,
 }
 impl Ticket {
-    fn new(owner: Owner) -> Self {
+    fn new(owner: Owner, instruction: String) -> Self {
         Self {
             alert: String::new(),
             session: Uuid::new_v4(),
@@ -170,6 +171,7 @@ impl Ticket {
             expires: epoch() + 120,
             until: Clock::now() + APPROVE,
             phase: Phase::Awaiting,
+            objective: Some(watch::channel((0, instruction)).0),
             changes: watch::channel(Phase::Awaiting).0,
             result: None,
             ready: None,
@@ -217,6 +219,9 @@ impl Ticket {
                 p.label(),
                 json!({"elapsed_ms":self.created.elapsed().as_millis(),"tap_to_runner_ready_ms":self.tap_ms}),
             );
+        }
+        if !p.active() {
+            self.objective = None;
         }
         self.phase = p;
         self.changes.send_replace(p);
@@ -291,6 +296,34 @@ impl Ticket {
         }
         Some(sign(key, &format!("ack-v2/{msg}")))
     }
+    pub(super) fn updates(&self) -> Option<watch::Receiver<(u64, String)>> {
+        self.objective.as_ref().map(watch::Sender::subscribe)
+    }
+
+    // Serialize handback against the last possible correction.
+    pub(super) fn finish_objective(&mut self, revision: u64) -> bool {
+        self.objective
+            .take()
+            .is_some_and(|tx| tx.borrow().0 == revision)
+    }
+
+    fn steer(&mut self, instruction: String) -> Reply {
+        self.expire();
+        if instruction.trim().is_empty() || instruction.encode_utf16().count() > 8192 {
+            return fail("Provide the complete revised objective within 8192 UTF-16 units.");
+        }
+        let Some(tx) = self.objective.as_ref().filter(|_| self.phase.active()) else {
+            return fail("Too late to steer. Check the original result. Do not retry.");
+        };
+        let revision = tx.borrow().0 + 1;
+        tx.send_replace((revision, instruction));
+        worker::record(
+            self.session,
+            "steer_received",
+            json!({"revision":revision,"phase":self.phase.label()}),
+        );
+        Reply::success(vec![Block::text(json!({"status":"queued","revision":revision,"next":"Keep waiting on the same request. Verify the final result."}).to_string())])
+    }
     fn status(&self) -> Reply {
         let mut meta = json!({
             "session_id":self.session.to_string(),"request_id":self.id,"status":self.phase.label(),"approval_expires_at":self.expires,
@@ -325,7 +358,7 @@ impl Ticket {
         Reply::success(vec![Block::text(meta.to_string())])
     }
 }
-type Shared = Arc<SyncMutex<Ticket>>;
+pub(super) type Shared = Arc<SyncMutex<Ticket>>;
 #[derive(Clone, Default)]
 pub(super) struct Gate {
     directory: Option<std::path::PathBuf>,
@@ -474,6 +507,13 @@ impl Gate {
         drop(t);
         Some(current)
     }
+    pub(super) fn steer(&self, ctx: CallerContext, p: Steer) -> Reply {
+        let Some(ticket) = caller(&ctx).and_then(|owner| self.authorized(owner, &p.request_id))
+        else {
+            return fail("Unknown request or caller. Stop. Do not retry.");
+        };
+        ticket.lock().unwrap().steer(p.instruction)
+    }
     pub(super) async fn observe(&self, ctx: CallerContext, id: String, cancel: bool) -> Reply {
         let Some(ticket) = caller(&ctx).and_then(|owner| self.authorized(owner, &id)) else {
             return fail("Unknown request or caller. Stop. Do not retry.");
@@ -556,8 +596,7 @@ impl Skydive {
         let agent = name(goal.agent_name.as_deref());
         goal.agent_name = Some(agent.clone());
         goal.agent_color = accent(goal.agent_color.as_deref()).map(str::to_owned);
-        let mut t = Ticket::new(owner);
-
+        let mut t = Ticket::new(owner, std::mem::take(&mut goal.instruction));
         t.accent = goal.agent_color.clone().unwrap_or_default();
         let gate = self.gate.clone();
         let key = sign(&gate.key, &format!("runner-v2/{}", t.nonce));
@@ -633,7 +672,7 @@ impl Skydive {
                         if stats.transport.is_null(){stats.at("transport","disconnected");}
                         Some(stats.failure())
                     },
-                    r=execute(&mut phone,goal,pool,&mut stats,&budget)=>Some(r)
+                    r=execute(&mut phone,goal,pool,&mut stats,&budget,&ticket)=>Some(r)
                 };
                 // Freeze the original failure before Stop can add delay or change the socket state.
                 if stats.transport.is_null()
@@ -726,7 +765,7 @@ mod tests {
         assert_eq!(start.elapsed(), Duration::from_secs(30));
     }
     fn ticket() -> Shared {
-        Arc::new(SyncMutex::new(Ticket::new([1; 32])))
+        Arc::new(SyncMutex::new(Ticket::new([1; 32], "initial".into())))
     }
     fn event(t: &Ticket, kind: &str) -> Event {
         let msg = format!("event-v2/{}/{}/{kind}/314", t.nonce, t.expires);
@@ -852,6 +891,46 @@ mod tests {
             assert_eq!(status(observe(t, false).await), terminal);
         }
     }
+    #[tokio::test(start_paused = true)]
+    async fn steering_preserves_approval_and_poll_deadlines_and_closes_before_handback() {
+        let shared = ticket();
+        let mut updates = shared.lock().unwrap().updates().unwrap();
+        let wait = tokio::spawn(observe(shared.clone(), false));
+        let start = Clock::now();
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(3)).await;
+        {
+            let mut t = shared.lock().unwrap();
+            let deadline = t.until;
+            assert_eq!(status(t.steer("replacement".into())), "queued");
+            assert_eq!(deadline, t.until);
+            assert_eq!(t.phase, Phase::Awaiting);
+            assert!(t.steer(" ".into()).is_error.unwrap());
+            assert!(t.steer("🎯".repeat(4097)).is_error.unwrap());
+        }
+        assert_eq!(updates.borrow_and_update().1, "replacement");
+        assert_eq!(status(wait.await.unwrap()), "awaiting_owner");
+        assert_eq!(start.elapsed(), POLL);
+        assert!(send(&shared, "approve") && send(&shared, "ready"));
+        let mut t = shared.lock().unwrap();
+        let until = t.until;
+        assert_eq!(status(t.steer("third".into())), "queued");
+        assert_eq!(status(t.steer("fourth".into())), "queued");
+        assert_eq!(until, t.until);
+        assert_eq!(*updates.borrow_and_update(), (3, "fourth".into()));
+        assert!(!t.finish_objective(2));
+        assert!(t.steer("late".into()).is_error.unwrap());
+    }
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_or_expiration_disallows_steering() {
+        let t = ticket();
+        observe(t.clone(), true).await;
+        assert!(t.lock().unwrap().steer("late".into()).is_error.unwrap());
+        let t = ticket();
+        tokio::time::advance(APPROVE).await;
+        assert!(t.lock().unwrap().steer("late".into()).is_error.unwrap());
+    }
+
     #[test]
     fn only_matching_tap_and_caller_can_participate() {
         let gate = Gate::default();

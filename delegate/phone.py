@@ -17,10 +17,10 @@ from renew import Reauthenticate, access
 from skydive.signaling import SignalingError
 from worker import CommandTiming, credential, error_kind, offer, run
 
-REJECTIONS = ("stream_changed", "unsupported_target",
+REJECTIONS = ("superseded", "stream_changed", "unsupported_target",
               "clipboard_target_unavailable", "clipboard_write_failed", "clipboard_return_failed")
 
-CONTEXT = """You control a real iPhone through live screen video. Complete the owner's objective independently across apps and screens. Use the current screen to decide what to do.
+CONTEXT = """You control a real iPhone through live screen video. A revised objective replaces the previous one. Follow the latest instruction without repeating completed actions. Complete the owner's objective independently across apps and screens. Use the current screen to decide what to do.
 
 Work quickly. Batch predictable actions when their outcome does not depend on new visual information. When a step depends on a previous action, observe its result first.
 If the screen differs from expectations, adapt and continue. Check whether an action succeeded before repeating it. Verify the requested outcome before leaving the task or reporting completion.
@@ -37,6 +37,9 @@ To open or switch apps, use computer.hotkey name="spotlight" to open Spotlight d
 
 class Video:
     def __init__(self):
+        self.revision = 0
+        self.correction = None
+        self.steered = asyncio.Event()
         self.received = 0.0
         self.stream = None
         self.landscape = False
@@ -59,7 +62,15 @@ class Video:
         seq = 0
         while True:
             async with asyncio.timeout(3):
-                stream, a, _, _, _, length = (await r.readline()).split()
+                header = (await r.readline()).split()
+                if header[0] == b"steer":
+                    n = int(header[1])
+                    if not 0 < n <= 65536:
+                        raise ValueError("invalid correction")
+                    self.correction = json.loads(await r.readexactly(n))
+                    self.steered.set()
+                    continue
+                stream, a, _, _, _, length = header
                 n = int(length)
                 if not 0 < n <= 4000000:
                     raise ValueError("frame size")
@@ -130,7 +141,31 @@ class Live:
         self.session = session
         if self.source.latest:
             session.timing = CommandTiming(self.source.latest[1])
-        yield
+        async with asyncio.TaskGroup() as group:
+            steering = group.create_task(self.steer(session))
+            try:
+                yield
+            finally:
+                steering.cancel()
+
+    async def steer(self, session):
+        while True:
+            await self.source.steered.wait()
+            self.source.steered.clear()
+            revision, instruction = self.source.correction
+            if session.end or session.blocked or session.help is not None:
+                return
+            # send_text_and_wait interrupts queued SDK actions before awaiting
+            # the receipt. Device input already in flight still drains its ACK.
+            self.source.revision = revision
+            session.revision = revision
+            session.lines.clear()
+            session.pairs.clear()
+            session.last_ink = None
+            start = time.monotonic()
+            await session.send_text_and_wait(instruction)
+            print(json.dumps(dict(steer_accepted=revision,
+                                  receipt_ms=round((time.monotonic()-start)*1000))), flush=True)
 
     async def pull(self):
         await self.source.changed.wait()
@@ -228,7 +263,7 @@ class Phone:
         return await self.step({"type": key})
 
     async def step(self, action):
-        message = dict(action=action, **self.display.binding)
+        message = dict(action=action, revision=self.display.revision, **self.display.binding)
         if action["type"] in ("type", "clipboard") and (timing := getattr(getattr(self.continuous, "session", None), "timing", None)):
             if row := timing.rows.get(self.continuous.session.command_id):
                 message["ready_to_dispatch_ms"] = timing.ms() - row["ready_ms"]
@@ -257,6 +292,7 @@ async def main():
         return
     cfg = json.loads(line)
     phone = Phone()
+    phone.display.revision = cfg["revision"]
     context = CONTEXT
     if cfg.get("handoffs"):
         context += (f"\nResuming after {cfg['handoffs']} owner handoff(s) and {cfg['used']} gestures. "
@@ -284,7 +320,7 @@ async def main():
     rows = command_timing(phone)
     if rows:
         result["timing"] = rows
-    print(json.dumps(dict(result, **phone.display.binding), ensure_ascii=False), flush=True)
+    print(json.dumps(dict(result, revision=phone.display.revision, **phone.display.binding), ensure_ascii=False), flush=True)
 
 
 def command_timing(phone):

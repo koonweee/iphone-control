@@ -296,6 +296,7 @@ class TypedSession(SkydiveSession):
         frame.opaque = generation, (sequence, captured, selected)
         return frame
 
+    revision = 0
     timing = None
 
     def _project(self, update):
@@ -506,7 +507,11 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live):
     timeout_scope = asyncio.timeout(timeout)
     async with timeout_scope:
         async with session, live.track(session):
+            revision = session.revision
             async for event in session.events():
+                if revision != session.revision:
+                    cursor = dragging = deferred = modifier = None
+                    revision = session.revision
                 if event.action is None:
                     if event.update.op == Operation.READY:
                         if modifier is not None:
