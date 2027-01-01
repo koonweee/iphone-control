@@ -21,6 +21,8 @@ struct Transport {
     code: Option<u16>,
     end: Option<&'static str>,
     last_video: Option<Instant>,
+    typing_started_ms: Option<u64>,
+    typing_finished_ms: Option<u64>,
     pending: Option<(&'static str, Instant)>,
 }
 fn allowed(value: &str, choices: &[&'static str]) -> Option<&'static str> {
@@ -47,7 +49,20 @@ impl Transport {
             .unwrap_or("peer_close"),
         );
     }
+    // Diagnostic packets are never replies and cannot complete a pending input.
+    fn typing_event(&mut self, packet: &[u8]) {
+        if let Some(("type", sent)) = self.pending {
+            let ms = sent.elapsed().as_millis() as u64;
+            match packet {
+                b"TS" => self.typing_started_ms = Some(ms),
+                b"TF" => self.typing_finished_ms = Some(ms),
+                _ => (),
+            }
+        }
+    }
     fn input(&mut self, kind: &str) {
+        self.typing_started_ms = None;
+        self.typing_finished_ms = None;
         self.pending = Some((
             allowed(
                 kind,
@@ -70,6 +85,8 @@ impl Transport {
         let now = Instant::now();
         json!({"ws_close_code":self.code,"ws_end":self.end,
             "last_video_age_ms":self.last_video.map(|v|now.duration_since(v).as_millis()),
+            "typing_start_received_ms":self.typing_started_ms,
+            "typing_completion_received_ms":self.typing_finished_ms,
             "pending_gesture":self.pending.map(|p|p.0),
             "ack_wait_ms":self.pending.map(|p|now.duration_since(p.1).as_millis()),
             "video_while_pending":self.pending.map(|p|self.last_video.is_some_and(|v|v>=p.1))})
@@ -184,6 +201,9 @@ impl Peer {
                     Message::Binary(b) if b.first()==Some(&b'C') && b.len()==37 && paused=>{
                         self.continued.send_replace(uuid::Uuid::parse_str(std::str::from_utf8(&b[1..])?)?);
                     }
+                    Message::Binary(b) if matches!(b.as_ref(), b"TS" | b"TF") => {
+                        self.trace.lock().unwrap().typing_event(&b);
+                    }
                     Message::Binary(b) if b.first() == Some(&b'R') => {
                         if gesture {
                             if profile { eprintln!("pipeline ack"); }
@@ -296,6 +316,22 @@ fn frame_stages(frame: &[u8]) -> Option<[f64; 4]> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn typing_markers_are_not_acks_and_reset_between_inputs() {
+        let mut t = Transport::default();
+        t.input("type");
+        t.typing_event(b"TS");
+        assert!(t.fields()["typing_start_received_ms"].is_number());
+        assert!(t.fields()["typing_completion_received_ms"].is_null());
+        t.typing_event(b"TF");
+        assert!(t.fields()["typing_completion_received_ms"].is_number());
+        assert_eq!(t.fields()["pending_gesture"], "type");
+        t.input("tap");
+        t.typing_event(b"TS");
+        assert!(t.fields()["typing_start_received_ms"].is_null());
+        assert!(t.fields()["typing_completion_received_ms"].is_null());
+    }
 
     #[test]
     fn disconnected_tap_keeps_only_sanitized_details() {

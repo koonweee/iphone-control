@@ -97,7 +97,10 @@ final class Outbound {
         case "input":
           guard !Task.isCancelled, handoff == nil else { return }
           endReason = "gesture_failed"
-          let ack = try control.input(command)
+          let ack = try control.input(command) { marker in
+            // Best effort only. Never wait for diagnostics before input or acknowledgement.
+            socket.send(.data(Data(marker.utf8))) { _ in }
+          }
           reply.append(try JSONSerialization.data(withJSONObject: ack))
           reply.append(10)
         case "evidence":

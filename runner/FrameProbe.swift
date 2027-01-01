@@ -99,7 +99,7 @@ extension Control {
     clock.resume()
   }
 
-  func input(_ request: Object) throws -> Object {
+  func input(_ request: Object, typingEvent: (String) -> Void) throws -> Object {
     let started = ProcessInfo.processInfo.systemUptime
     guard let id = streamID, captureClock != nil, let orientation = mapping,
       let action = request["action"] as? Object, let op = action["type"] as? String,
@@ -156,7 +156,13 @@ extension Control {
       guard selecting || !text.isEmpty, text.utf8.count <= 4096,
             text.unicodeScalars.allSatisfy({$0 == "\n" || !CharacterSet.controlCharacters.contains($0)})
       else { return reject("unsupported_target") }
-      guard (selecting ? SendCommandKey("a") : SendControlText(text)) else {throw Failure.invalid}
+      if selecting {
+        guard SendCommandKey("a") else { throw Failure.invalid }
+      } else {
+        typingEvent("TS")
+        guard SendControlText(text) else { throw Failure.invalid }
+        typingEvent("TF")
+      }
     default: throw Failure.invalid
     }
     return ["outcome":"executed","input_start":begin,"guard_us":Int((begin-started)*1e6),

@@ -224,6 +224,21 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[2]["result"], "invalid_command")
         self.assertNotIn("private", json.dumps(rows))
 
+    async def test_typing_dispatch_timing(self):
+        from types import SimpleNamespace
+        from io import StringIO
+        phone = Phone()
+        phone.display.binding = {"stream": "sample"}
+        timing = SimpleNamespace(rows={7: {"ready_ms": 120}}, ms=lambda: 157)
+        phone.continuous.session = SimpleNamespace(command_id=7, timing=timing)
+        with patch("sys.stdout", new_callable=StringIO) as out, patch(
+            "sys.stdin", StringIO('{"outcome":"executed","input_start":3.5}\n')
+        ):
+            self.assertEqual(await phone.type_text("example"), 3.5)
+        message = json.loads(out.getvalue())
+        self.assertEqual(message["ready_to_dispatch_ms"], 37)
+        self.assertEqual(message["action"], {"type": "type", "text": "example"})
+
     async def test_command_timing(self):
 
         phone = Phone()

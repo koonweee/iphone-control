@@ -222,7 +222,11 @@ class Phone:
         return await self.step({"type": key})
 
     async def step(self, action):
-        print(json.dumps(dict(action=action, **self.display.binding)), flush=True)
+        message = dict(action=action, **self.display.binding)
+        if action["type"] == "type" and (timing := getattr(getattr(self.continuous, "session", None), "timing", None)):
+            if row := timing.rows.get(self.continuous.session.command_id):
+                message["ready_to_dispatch_ms"] = timing.ms() - row["ready_ms"]
+        print(json.dumps(message), flush=True)
         ack = json.loads(await asyncio.to_thread(sys.stdin.readline))
         if ack.get("outcome") == "rejected" and ack.get("reason") in REJECTIONS:
             return ack["reason"]

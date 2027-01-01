@@ -328,6 +328,17 @@ async fn execute(
                 );
                 stats.at("gesture", "acknowledgement_missing");
                 stats.submitted += 1;
+                if let Some(text) = input["text"].as_str() {
+                    worker::record(
+                        stats.session,
+                        "typing_submitted",
+                        json!({
+                            "submission":stats.submitted, "utf16_units":text.encode_utf16().count(),
+                            "remaining_ms":budget.remaining().as_millis(),
+                            "ready_to_dispatch_ms":value["ready_to_dispatch_ms"].as_u64()
+                        }),
+                    );
+                }
                 stats.log("gesture_submitted");
                 let sample = link.frame_stages();
                 let sent = Instant::now();
@@ -351,6 +362,12 @@ async fn execute(
                     if (-90.0..90.0).contains(&offset) {
                         timing["latest_capture_minus_input_at_ack_us"] =
                             json!((offset * 1e6).round() as i64);
+                    }
+                }
+                if input["type"] == "type" {
+                    let fields = link.diagnostics();
+                    for key in ["typing_start_received_ms", "typing_completion_received_ms"] {
+                        timing[key] = fields[key].clone();
                     }
                 }
                 worker::record(stats.session, "input_timing", timing);
