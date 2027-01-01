@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "iphone-skydive": {
+      "type": "streamable-http",
+      "url": "https://iphone-skydive.example.invalid/mcp"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+name: iphone-control-relay
+services:
+  relay:
+    build: .
+    image: iphone-control:local
+    env_file: .env
+    environment:
+      BIND: 0.0.0.0
+      TOKEN_FILE: /run/credentials/token
+      KEY_FILE: /run/credentials/runner-device
+      APNS_KEY_FILE: /run/credentials/apns.p8
+      APNS_TOKEN_FILE: /run/credentials/apns-device-token
+      APPS_FILE: /run/credentials/apps.json
+    volumes:
+      - credentials:/run/credentials:ro
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8765}:8765"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 96
+    mem_limit: 384m
+    stop_grace_period: 15s
+volumes:
+  credentials:
+    name: iphone-control-credentials
+    external: true

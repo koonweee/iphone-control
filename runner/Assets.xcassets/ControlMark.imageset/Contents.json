@@ -1,0 +1,7 @@
+{
+  "images": [
+    {"filename":"Mark.png","idiom":"universal"},
+    {"filename":"MarkDark.png","idiom":"universal","appearances":[{"appearance":"luminosity","value":"dark"}]}
+  ],
+  "info":{"author":"xcode","version":1}
+}

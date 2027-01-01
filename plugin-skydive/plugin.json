@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "iphone-skydive",
+  "version": "3.6.0",
+  "description": "Control your iPhone across apps with Skydive and return a report and the final screen.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "iPhone Skydive",
+        "shortDescription": "Delegate an attended task on your iPhone",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "brandColor": "#16605F",
+        "composerIcon": "./assets/icon.svg",
+        "logo": "./assets/icon.svg",
+        "defaultPrompt": [
+          "Read the current screen on my iPhone."
+        ]
+      }
+    }
+  }
+}

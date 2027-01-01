@@ -1,0 +1,8 @@
+{
+  "app_dir": "iphone-control",
+  "project": "iphone-skydive",
+  "label": "org.example.iphone-control",
+  "image": "iphone-skydive:local",
+  "issuer": "https://auth.example.invalid/",
+  "resource": "https://iphone-skydive.example.invalid/mcp"
+}

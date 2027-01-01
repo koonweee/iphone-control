@@ -1,0 +1,48 @@
+name: "${RELAY_PROJECT:?}"
+services:
+  relay:
+    image: "${RELAY_IMAGE:?}"
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    user: "${RELAY_UID:?}:${RELAY_GID:?}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:mode=1777,nosuid,nodev,size=64m"]
+    ports:
+      - "127.0.0.1:18775:8765"
+    healthcheck:
+      test: ["CMD", "iphone-control", "health"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "3"
+    volumes:
+      - "${CONTROL_DATA:?}/credentials:/credentials"
+      - "${CONTROL_APP:?}/secrets/runner-device:/private/runner-device:ro"
+      - "${CONTROL_APP:?}/secrets/apns.p8:/private/apns.p8:ro"
+      - "${CONTROL_APP:?}/secrets/apns-device-token:/private/apns-device-token:ro"
+      - "${CONTROL_APP:?}/secrets/apps.json:/private/apps.json:ro"
+    env_file:
+      - "${CONTROL_APP:?}/secrets/apns.env"
+    environment:
+      BACKEND: outbound
+      OUTBOUND_TUNNEL: docker
+      BIND: 0.0.0.0
+      PORT: "8765"
+      AUTH_MODE: auth0
+      AUTH0_ISSUER: "${AUTH0_ISSUER:?}"
+      AUTH0_SUB_SHA256: "${OWNER_HASH:?}"
+      MCP_URL: "${MCP_URL:?}"
+      APNS_KEY_FILE: /private/apns.p8
+      APNS_TOKEN_FILE: /private/apns-device-token
+      KEY_FILE: /private/runner-device
+      APPS_FILE: /private/apps.json
+      MAX_EDGE: "950"
+      STOP_ON_FINISH: "true"

@@ -1,0 +1,63 @@
+name: ControlActivity
+settings:
+  SUPPORTED_PLATFORMS: iphoneos
+  IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+  SWIFT_VERSION: "5.0"
+  TARGETED_DEVICE_FAMILY: "1"
+  GENERATE_INFOPLIST_FILE: YES
+  CURRENT_PROJECT_VERSION: 12
+  MARKETING_VERSION: "1.3"
+targets:
+  Runner:
+    type: application
+    platform: iOS
+    sources: [Host.swift, AgentRing.swift, Approval.swift, Shared.swift, Assets.xcassets]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.iphonecontrol.xctrunner
+      INFOPLIST_KEY_NSSupportsLiveActivities: YES
+      INFOPLIST_KEY_CFBundleDisplayName: iPhone Control
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+      CODE_SIGN_ENTITLEMENTS: Lab.entitlements
+      EXECUTABLE_NAME: XCTRunner
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      ENABLE_TESTING_SEARCH_PATHS: YES
+      ENABLE_USER_SCRIPT_SANDBOXING: NO
+      OTHER_LDFLAGS: "-framework XCTest"
+      ENABLE_DEBUG_DYLIB: NO
+      LD_RUNPATH_SEARCH_PATHS: "/System/Developer/Library/Frameworks /System/Developer/usr/lib /Developer/Library/Frameworks /Developer/usr/lib"
+    postBuildScripts:
+      - name: Bundle XCTest
+        script: bash "$SRCROOT/../../scripts/runner-bundle.sh"
+    dependencies:
+      - target: NotificationService
+        embed: true
+      - target: ActivityWidget
+        embed: true
+  ActivityWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget.swift, Shared.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.iphonecontrol.xctrunner.ActivityWidget
+      APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Widget.plist
+      properties:
+        CFBundleDisplayName: iPhone Control
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources: [NotificationService.swift, AgentRing.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.iphonecontrol.xctrunner.NotificationService
+      APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: NotificationService.plist
+      properties:
+        CFBundleDisplayName: iPhone Control
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService

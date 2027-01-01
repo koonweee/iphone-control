@@ -1,0 +1,27 @@
+name: orders-wss-lab
+services:
+  relay:
+    image: orders-wss-lab:dev
+    build:
+      context: .
+      dockerfile: Dockerfile.outbound
+      target: fixture
+    ports:
+      - "127.0.0.1:19443:8765"
+    user: "${LAB_UID:?}:${LAB_GID:?}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    volumes:
+      - ./.refs/wss/private:/test:ro
+      - ./.refs/wss/state:/credentials
+    environment:
+      MCP_URL: https://127.0.0.1:19443/mcp
+      TLS_CERT: /test/tls.crt
+      TLS_KEY: /test/tls.key
+      KEY_FILE: /test/key
+      TOKEN_FILE: /test/token
+      LAB_ALERT_FILE: /credentials/alert
+      APPS_FILE: /credentials/apps.json
+      LAB_MODEL: fixture

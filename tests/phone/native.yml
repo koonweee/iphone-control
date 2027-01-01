@@ -1,0 +1,13 @@
+include:
+  - base.yml
+settings:
+  IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+targets:
+  Runner:
+    sources: [NativeDisplay.swift]
+    info:
+      path: Runner.plist
+      properties:
+        NSUserActivityTypes: [INSendMessageIntent]
+        NSScreenCaptureUsageDescription: Share the screen with your Mac during attended iPhone control.
+        UIBackgroundModes: [screen-capture]

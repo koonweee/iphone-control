@@ -1,0 +1,11 @@
+**
+!Cargo.toml
+!Cargo.lock
+!src/
+!src/**
+!delegate/
+!delegate/phone.py
+!delegate/worker.py
+!delegate/renew.py
+!delegate/runtime.txt
+!tests/orders_fixture.py
