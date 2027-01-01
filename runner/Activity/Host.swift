@@ -81,8 +81,13 @@ private func stamp(_ stage: String) {
   }
 
   func accept(_ info: [AnyHashable:Any], received: Double) {
-    guard !connected, !ending, approval == nil,
-      let key = try? Data(contentsOf: URL.libraryDirectory.appending(path: "lab-key")),
+    #if targetEnvironment(simulator)
+    let stored = try? Data(contentsOf: URL.libraryDirectory.appending(path:"lab-key"))
+    #else
+    guard let relay = Pairing.current, info["callback"] as? String == relay.endpoint.absoluteString else { return }
+    let stored: Data? = Data(relay.key.utf8)
+    #endif
+    guard !connected, !ending, approval == nil, let key = stored,
       let tap = Approval(info, key: key, now: Int(Date().timeIntervalSince1970)),
       UserDefaults.standard.string(forKey: "consumed") != tap.nonce else { return }
     #if ATTENDED_PROFILE
@@ -370,6 +375,8 @@ private func stamp(_ stage: String) {
 }
 
 @main struct Host: App {
+  @UIApplicationDelegateAdaptor(Enrollment.self) private var enrollment
+  @Environment(\.scenePhase) private var phase
   @ObservedObject private var session = Lifecycle.shared
   init() { Lifecycle.shared.listen() }
 
@@ -384,6 +391,11 @@ private func stamp(_ stage: String) {
         }
       }
       .onAppear { session.foreground() }
+      .onChange(of:phase, initial:true) {
+        if phase == .active && !session.running && session.handoff == nil {
+          Task { await enrollment.refresh() }
+        }
+      }
     }
   }
 
@@ -401,12 +413,15 @@ private func stamp(_ stage: String) {
           Label("Stop Control", systemImage: "stop.fill").frame(maxWidth: .infinity)
         }.tint(.red).disabled(session.cancelled)
       } else {
+        PairPanel(enrollment: enrollment) { session.accept($0, received:ProcessInfo.processInfo.systemUptime) }
+        if FileManager.default.fileExists(atPath: URL.libraryDirectory.appendingPathComponent("tail-ip").path) {
         Button { session.startManual() } label: {
           Label("Start Control", systemImage: "play.fill").frame(maxWidth: .infinity)
         }.tint(.teal).disabled(session.approval != nil)
+        }
       }
       Text(session.running ? "Stop to disconnect this session." :
-        "Tap a new control notification to approve a request.")
+        "Only approve requests you initiated.")
         .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
         .frame(minHeight: 44)
     }

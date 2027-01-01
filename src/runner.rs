@@ -159,6 +159,23 @@ impl Device for Runner {
             self.lab.is_none(),
             "App listing disabled for counter fixture"
         );
+        if self.outbound {
+            let (mut v, _) = self.request(json!({"op":"apps"})).await?;
+            let apps: Vec<crate::device::AppEntry> = serde_json::from_value(v["apps"].take())?;
+            let apps: Vec<_> = apps
+                .into_iter()
+                .filter(|a| {
+                    crate::device::validate_bundle(&a.bundle_id).is_ok()
+                        && !a.name.trim().is_empty()
+                        && !a.name.chars().any(char::is_control)
+                })
+                .collect();
+            tracing::info!(count = apps.len(), "On-device app count");
+            return Ok(Inventory {
+                source: "device",
+                apps,
+            });
+        }
         if let Some(path) = &self.apps_file {
             use std::os::unix::fs::PermissionsExt;
             let file = std::fs::File::open(path).context("App snapshot unavailable")?;

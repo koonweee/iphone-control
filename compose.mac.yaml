@@ -25,10 +25,7 @@ services:
         max-file: "3"
     volumes:
       - "${CONTROL_DATA:?}/credentials:/credentials"
-      - "${CONTROL_APP:?}/secrets/runner-device:/private/runner-device:ro"
       - "${CONTROL_APP:?}/secrets/apns.p8:/private/apns.p8:ro"
-      - "${CONTROL_APP:?}/secrets/apns-device-token:/private/apns-device-token:ro"
-      - "${CONTROL_APP:?}/secrets/apps.json:/private/apps.json:ro"
     env_file:
       - "${CONTROL_APP:?}/secrets/apns.env"
     environment:
@@ -41,8 +38,6 @@ services:
       AUTH0_SUB_SHA256: "${OWNER_HASH:?}"
       MCP_URL: "${MCP_URL:?}"
       APNS_KEY_FILE: /private/apns.p8
-      APNS_TOKEN_FILE: /private/apns-device-token
-      KEY_FILE: /private/runner-device
-      APPS_FILE: /private/apps.json
+      KEY_FILE: /credentials/runner-device
       MAX_EDGE: "950"
       STOP_ON_FINISH: "true"

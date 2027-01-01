@@ -9,3 +9,5 @@
 !delegate/renew.py
 !delegate/runtime.txt
 !tests/orders_fixture.py
+!delegate/oauth_login.py
+!delegate/onboard.py

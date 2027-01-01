@@ -135,6 +135,7 @@ impl Phase {
 }
 
 struct Ticket {
+    alert: String,
     session: Uuid,
     created: Clock,
     link: Option<crate::outbound::Link>,
@@ -156,6 +157,7 @@ struct Ticket {
 impl Ticket {
     fn new(owner: Owner) -> Self {
         Self {
+            alert: String::new(),
             session: Uuid::new_v4(),
             created: Clock::now(),
             link: None,
@@ -273,7 +275,7 @@ impl Ticket {
         }
         if self.phase == Phase::Awaiting {
             meta["next"] = json!(
-                "Tell the owner to tap the notification and unlock if needed. Immediately call iphone_wait_for_control with this request_id."
+                "Tell the owner to tap the notification or open iPhone Control to approve. Immediately call iphone_wait_for_control with this request_id."
             )
         }
         if matches!(self.phase, Phase::Cancelled | Phase::Failed) {
@@ -300,6 +302,7 @@ impl Ticket {
 type Shared = Arc<SyncMutex<Ticket>>;
 #[derive(Clone, Default)]
 pub(super) struct Gate {
+    directory: Option<std::path::PathBuf>,
     current: Arc<SyncMutex<Option<Shared>>>,
     key: String,
     url: String,
@@ -323,6 +326,16 @@ impl Gate {
         );
         url.set_path("/control-event");
         Ok(Self {
+            directory: if crate::lab_alerts() {
+                None
+            } else {
+                Some(
+                    std::path::PathBuf::from(std::env::var("KEY_FILE")?)
+                        .parent()
+                        .context("Credential directory")?
+                        .to_owned(),
+                )
+            },
             key: crate::secret("KEY_FILE")?,
             url: url.to_string(),
             client,
@@ -335,7 +348,13 @@ impl Gate {
         let router = Router::new()
             .route(
                 "/control-event",
-                post(move |Json(e): Json<Event>| async move {
+                post(move |Json(input): Json<Callback>| async move {
+                    let e = match input {
+                        Callback::Setup(s) => {
+                            return gate.setup(s).map_err(|_| StatusCode::FORBIDDEN);
+                        }
+                        Callback::Event(e) => e,
+                    };
                     let ticket = gate
                         .current
                         .lock()
@@ -502,8 +521,14 @@ impl Skydive {
             return fail("Phone busy");
         }
         let sender = self.gate.sender.clone();
-        if sender.is_none() && !crate::lab_alerts() {
-            return fail("Approval alerts unavailable. No control.");
+        if self
+            .gate
+            .directory
+            .as_ref()
+            .is_some_and(|d| !d.join("paired").is_file())
+            || self.gate.url.is_empty()
+        {
+            return fail("Pair iPhone Control first. No control.");
         };
         let agent = name(goal.agent_name.as_deref());
         goal.agent_name = Some(agent.clone());
@@ -514,6 +539,7 @@ impl Skydive {
         let gate = self.gate.clone();
         let key = sign(&gate.key, &format!("runner-v2/{}", t.nonce));
         let payload = t.payload(&gate.key, &gate.url, &agent);
+        t.alert = payload.clone();
         let expiry = t.expires;
         worker::record(t.session, "requested", json!({}));
         let reply = t.status();
@@ -526,18 +552,20 @@ impl Skydive {
             if pending.lock().unwrap().phase != Phase::Awaiting {
                 return;
             }
-            let accepted = if let Some(sender) = sender {
-                sender
+            if let Some(sender) = sender {
+                let sent = sender
                     .lock()
                     .await
                     .send(&gate.client, payload, expiry)
+                    .await;
+                if !sent {
+                    tracing::warn!("Push unavailable, awaiting in-app approval");
+                }
+            } else if crate::lab_alerts()
+                && tokio::fs::write(std::env::var("LAB_ALERT_FILE").unwrap(), payload)
                     .await
-            } else {
-                tokio::fs::write(std::env::var("LAB_ALERT_FILE").unwrap(), payload)
-                    .await
-                    .is_ok()
-            };
-            if !accepted {
+                    .is_err()
+            {
                 let mut t = pending.lock().unwrap();
                 if t.phase == Phase::Awaiting {
                     t.change(Phase::Failed)
@@ -856,4 +884,150 @@ mod tests {
             assert_eq!(start.elapsed(), Duration::from_secs(11));
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Callback {
+    Event(Event),
+    Setup(Setup),
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Setup {
+    Pair {
+        invite: String,
+    },
+    Sync {
+        time: u64,
+        token: String,
+        proof: String,
+    },
+}
+
+fn redeem(root: &std::path::Path, invite: &str) -> Result<()> {
+    use subtle::ConstantTimeEq;
+    let path = root.join("invite.json");
+    let record: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    let digest = hex::encode(Sha256::digest(invite.as_bytes()));
+    ensure!(
+        invite.len() == 64
+            && epoch() < record["expires"].as_u64().unwrap_or_default()
+            && bool::from(
+                digest
+                    .as_bytes()
+                    .ct_eq(record["digest"].as_str().unwrap_or_default().as_bytes())
+            ),
+        "Invalid invitation"
+    );
+    // Exclusive creation is the single-use boundary even for simultaneous scans.
+    std::fs::File::create_new(root.join("paired"))?;
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+fn save_token(root: &std::path::Path, time: u64, token: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    ensure!(crate::apns::valid_token(token), "Invalid device token");
+    let dest = root.join("push.json");
+    if let Ok(bytes) = std::fs::read(&dest) {
+        let old: Value = serde_json::from_slice(&bytes)?;
+        if old["token"] == token && old["time"].as_u64().unwrap_or(0) >= time {
+            return Ok(());
+        }
+        ensure!(
+            old["time"].as_u64().unwrap_or(0) < time,
+            "Outdated registration"
+        );
+    }
+    let temp = root.join(Uuid::new_v4().to_string());
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temp)?;
+    file.write_all(json!({"time":time,"token":token}).to_string().as_bytes())?;
+    std::fs::rename(temp, dest)?;
+    Ok(())
+}
+impl Gate {
+    fn setup(&self, setup: Setup) -> Result<Json<Value>> {
+        use subtle::ConstantTimeEq;
+        let root = self.directory.as_ref().context("Pairing disabled")?;
+        match setup {
+            Setup::Pair { invite } => {
+                redeem(root, &invite)?;
+                Ok(Json(json!({"key":self.key,"push":self.sender.is_some()})))
+            }
+            Setup::Sync { time, token, proof } => {
+                let msg = format!("sync-v1/{time}/{token}");
+                ensure!(
+                    root.join("paired").is_file()
+                        && epoch().abs_diff(time) < 120
+                        && bool::from(sign(&self.key, &msg).as_bytes().ct_eq(proof.as_bytes())),
+                    "Invalid registration"
+                );
+                let current = self.current.lock().unwrap();
+                if !token.is_empty() {
+                    save_token(root, time, &token)?;
+                }
+                let mut result = json!({"push":self.sender.is_some()});
+                if let Some(ticket) = current.as_ref() {
+                    let mut t = ticket.lock().unwrap();
+                    t.expire();
+                    if t.phase == Phase::Awaiting {
+                        result["pending"] = serde_json::from_str(&t.alert)?;
+                    }
+                }
+                Ok(Json(result))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn enrollment_is_single_use_and_token_updates_are_authenticated() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let gate = Gate {
+        directory: Some(dir.clone()),
+        key: "ab".repeat(32),
+        ..Gate::default()
+    };
+    let secret = "ef".repeat(32);
+    let issue = |expires: u64| {
+        std::fs::write(
+            dir.join("invite.json"),
+            json!({"digest":hex::encode(Sha256::digest(secret.as_bytes())),"expires":expires})
+                .to_string(),
+        )
+        .unwrap()
+    };
+    issue(epoch());
+    assert!(redeem(&dir, &secret).is_err());
+    issue(epoch() + 60);
+    assert!(redeem(&dir, &"00".repeat(32)).is_err());
+    assert!(
+        gate.setup(Setup::Pair {
+            invite: secret.clone()
+        })
+        .is_ok()
+    );
+    issue(epoch() + 60);
+    assert!(redeem(&dir, &secret).is_err());
+    let sync = |time: u64, token: String, key: &str| {
+        gate.setup(Setup::Sync {
+            time,
+            proof: sign(key, &format!("sync-v1/{time}/{token}")),
+            token,
+        })
+    };
+    let now = epoch();
+    assert!(sync(now, secret.clone(), "bad").is_err());
+    assert!(sync(now - 130, secret.clone(), &gate.key).is_err());
+    assert!(sync(now - 1, secret.clone(), &gate.key).is_ok());
+    assert!(sync(now, "aa".repeat(32), &gate.key).is_ok());
+    assert!(sync(now - 1, secret, &gate.key).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }

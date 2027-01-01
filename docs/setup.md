@@ -1,11 +1,40 @@
-# Setup checklist
+# Pair an iPhone
 
-This is a development build. You supply signing, hosting, OAuth and Skydive access.
+Use a trusted relay. It holds your ChatGPT refresh grant and can see your screen during approved sessions. Pairing never starts control.
 
-## iPhone
+## Requirements
 
-1. Connect one trusted iPhone by USB. Enable Developer Mode and prepare it in Xcode. Install XcodeGen.
-2. Register the runner and its extensions. Enable Push Notifications and Communication Notifications. Put the provider key in `secrets/apns.p8` and these settings in `secrets/apns.env`. Replace the example values.
+- [Apple Developer Program membership](https://developer.apple.com/programs/enroll/) (US$99/year), development signing and an APNs key for your team.
+- An iPhone running iOS 27 with Developer Mode and working XCTest developer services.
+- Skydive access through ChatGPT and a Docker host with a public HTTPS endpoint.
+
+## Start the relay
+
+Build the image from the repository root. The example uses [Compose](../compose.mac.yaml) on a host with Docker and a non-root user. The Mac launch agent is optional.
+
+1. Configure Auth0 with your HTTPS MCP resource, scope `iphone:control` and one owner. Export `AUTH0_ISSUER` (including the trailing slash), `MCP_URL` (ending in `/mcp`) and `OWNER_HASH` (SHA-256 hex of the exact OAuth subject without a newline).
+2. Point an HTTPS reverse proxy at loopback port 18775. Expose only `/mcp`, `/control-event`, `/control-ws` and OAuth resource discovery. Support WebSocket upgrades, forward the loopback Host header and disable body logging and caching.
+3. Prepare the signing settings below and put your APNs provider key at `secrets/apns.p8`. Restrict the directory to mode 700 and the files to 600. Keep these outside version control.
+
+```sh
+umask 077
+export CONTROL_APP="$PWD" CONTROL_DATA="$PWD/.local"
+export RELAY_UID="$(id -u)" RELAY_GID="$(id -g)"
+export RELAY_PROJECT=iphone-skydive RELAY_IMAGE=iphone-skydive:local
+mkdir -p "$CONTROL_DATA/credentials"
+docker build -f Dockerfile.outbound -t "$RELAY_IMAGE" .
+docker compose -f compose.mac.yaml run --rm --entrypoint python relay delegate/oauth_login.py /credentials --device
+docker compose -f compose.mac.yaml run --rm --entrypoint python relay delegate/onboard.py init
+docker compose -f compose.mac.yaml up -d --wait
+```
+
+Complete [device sign-in](https://developers.openai.com/codex/auth/) in a browser on any trusted device. Keep the code private. You may need to enable device-code login in ChatGPT. The unofficial Skydive client uses a dedicated grant. Do not copy a personal Codex credential cache. The worker renews access on demand. Run init once per fresh phone pairing.
+
+## Install and pair
+
+Use a compatible development-signed iPhone Control build with its XCTest bundle and extensions intact. Enable Developer Mode and prepare developer services. A reboot can require preparing them again. The tested route uses Xcode and USB for installation. Pairing itself uses HTTPS and needs neither USB nor a VPN. Other installers are unverified.
+
+For the supplied build, register the runner and its extensions, enable Push Notifications and Communication Notifications and set `secrets/apns.env` with your own values.
 
 ```dotenv
 APNS_ENV=sandbox
@@ -14,24 +43,22 @@ APNS_KEY_ID=YOUR_KEY_ID
 APNS_TOPIC=com.example.iphonecontrol.xctrunner
 ```
 
-The pairing helpers need the phone’s Tailscale IPv4 address in `secrets/runner-ip` without a trailing newline. Delegated sessions use outbound WSS.
-
 ```sh
 XCODEGEN="$(command -v xcodegen)" bash tests/phone/build.sh --runner-only
-python3 scripts/import-apps.py
 RUNNER_APP=.refs/profile-runner/derived/Build/Products/Debug-iphoneos/Runner.app python3 scripts/install-device.py
 ```
 
-Allow notifications, tap **Start Control**, run `python3 scripts/sync-apns-token.py --device`, then stop control.
+From the relay host, in a private interactive terminal, run
 
-## Relay and agent
+```sh
+docker compose -f compose.mac.yaml exec relay python delegate/onboard.py pair
+```
 
-- Copy [deployment.example.json](../deployment.example.json) to `secrets/deployment.json`. Keep directories owner-only. Configure Auth0 for the HTTPS MCP resource, scope `iphone:control` and one owner. Save the SHA-256 hex digest of the exact OAuth subject in `secrets/owner.sha256`.
-- Install [worker dependencies](../delegate/requirements.txt) in a Python 3.12 environment. Run `python delegate/oauth_login.py /new/private/directory` and mount that directory read-write at `/credentials`.
-- Build with `docker build -f Dockerfile.outbound -t iphone-skydive:local .`. Adapt [Compose](../compose.mac.yaml) and [its environment mapping](../scripts/mac-docker.py) to your host. Keep port 18775 on loopback.
-- Publish only `/mcp`, `/control-event`, `/control-ws` and OAuth discovery over TLS. Enable WebSocket upgrades. Configure [the plugin](../plugin-skydive/) with your MCP URL and OAuth client.
+In iPhone Control, tap **Scan pairing code**, scan the QR, verify the host, tap **Pair** and allow notifications. The QR is single-use and expires in five minutes. The phone sends its APNs token directly to the relay. Do not share or record the QR. To replace a paired phone, stop the relay, retire its runner-device, paired, invite.json and push.json files in the credentials directory, run init again and restart before pairing. Keep skydive.json private.
 
-Test approval, Stop and release with Calculator first.
+## Connect your agent
+
+Configure [the plugin](../plugin-skydive/) with the MCP URL and OAuth client. Try a Calculator task. Tap the notification or open iPhone Control, tap **Check for requests** and approve the pending request. Use Stop to end control. If iOS returns no installed apps, Skydive uses visual navigation. No USB app export is required.
 
 ## Offline checks
 

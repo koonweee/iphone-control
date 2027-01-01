@@ -4,7 +4,13 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde_json::json;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+pub fn valid_token(token: &str) -> bool {
+    (32..=512).contains(&token.len())
+        && token.len().is_multiple_of(2)
+        && token.bytes().all(|x| x.is_ascii_hexdigit())
+}
 pub struct Apns {
+    registration: std::path::PathBuf,
     key: EncodingKey,
     header: Header,
     team: String,
@@ -21,7 +27,7 @@ impl Apns {
         topic: String,
         environment: &str,
         pem: &str,
-        token: &str,
+        registration: std::path::PathBuf,
     ) -> Result<Self> {
         for id in [&team, &key_id] {
             ensure!(
@@ -33,12 +39,6 @@ impl Apns {
             );
         }
         crate::device::validate_bundle(&topic)?;
-        ensure!(
-            (32..=512).contains(&token.len())
-                && token.len().is_multiple_of(2)
-                && token.bytes().all(|x| x.is_ascii_hexdigit()),
-            "Invalid APNs device token"
-        );
         let host = match environment {
             "sandbox" => "api.sandbox.push.apple.com",
             "production" => "api.push.apple.com",
@@ -53,7 +53,8 @@ impl Apns {
             header,
             team,
             topic,
-            endpoint: format!("https://{host}/3/device/{token}"),
+            registration,
+            endpoint: format!("https://{host}/3/device/"),
 
             cached: None,
         })
@@ -62,10 +63,12 @@ impl Apns {
     fn request(
         &mut self,
         client: &reqwest::Client,
+        token: &str,
         now: u64,
         body: String,
         expiry: u64,
     ) -> Result<reqwest::RequestBuilder> {
+        ensure!(valid_token(token), "Invalid APNs token");
         if self
             .cached
             .as_ref()
@@ -75,7 +78,7 @@ impl Apns {
             self.cached = Some((now, jwt));
         }
         Ok(client
-            .post(&self.endpoint)
+            .post(format!("{}{token}", self.endpoint))
             .version(reqwest::Version::HTTP_2)
             .bearer_auth(&self.cached.as_ref().unwrap().1)
             .header("apns-topic", &self.topic)
@@ -93,7 +96,19 @@ impl Apns {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let Ok(request) = self.request(client, now, body, expiry) else {
+        let Some(data) = std::fs::read(&self.registration)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        else {
+            return false;
+        };
+        let Ok(request) = self.request(
+            client,
+            data["token"].as_str().unwrap_or(""),
+            now,
+            body,
+            expiry,
+        ) else {
             return false;
         };
         // Request errors contain a device token in the URL. Log only the status.
@@ -123,23 +138,23 @@ mod tests {
             .output()?;
         ensure!(key.status.success(), "Test key generation failed");
         let pem = String::from_utf8(key.stdout)?;
-        let new = |env: &str, token: &str| {
+        let new = |env: &str| {
             Apns::new(
                 "ABCDEFGHIJ".into(),
                 "0123456789".into(),
                 "dev.example.control".into(),
                 env,
                 &pem,
-                token,
+                "unused".into(),
             )
         };
         let token = "af".repeat(32);
-        assert!(new("staging", &token).is_err());
-        assert!(new("sandbox", "bad token").is_err());
-        let mut provider = new("sandbox", &token)?;
+        assert!(new("staging").is_err());
+        assert!(!valid_token("bad token"));
+        let mut provider = new("sandbox")?;
         let client = reqwest::Client::new();
         let req = provider
-            .request(&client, 10000, "{}".into(), 10120)?
+            .request(&client, &token, 10000, "{}".into(), 10120)?
             .build()?;
         assert_eq!(req.version(), reqwest::Version::HTTP_2);
         assert_eq!(req.url().host_str(), Some("api.sandbox.push.apple.com"));
@@ -151,11 +166,11 @@ mod tests {
         assert_eq!(header.alg, Algorithm::ES256);
         assert_eq!(header.kid.as_deref(), Some("0123456789"));
         let next = provider
-            .request(&client, 12999, "{}".into(), 10120)?
+            .request(&client, &token, 12999, "{}".into(), 10120)?
             .build()?;
         assert!(req.headers()["authorization"] == next.headers()["authorization"]);
         let later = provider
-            .request(&client, 13000, "{}".into(), 10120)?
+            .request(&client, &token, 13000, "{}".into(), 10120)?
             .build()?;
         assert!(req.headers()["authorization"] != later.headers()["authorization"]);
         Ok(())

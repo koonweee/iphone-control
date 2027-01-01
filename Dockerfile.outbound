@@ -8,9 +8,9 @@ RUN cargo build --locked --release -j 5 && strip target/release/iphone-control
 FROM python:3.12-slim-trixie AS runtime
 WORKDIR /relay
 COPY delegate/runtime.txt .
-RUN pip install --no-cache-dir -r runtime.txt && useradd -m -u 10001 relay
+RUN pip install --no-cache-dir -r runtime.txt qrcode==8.2 pypng==0.20220715.0 && useradd -m -u 10001 relay
 COPY --from=build /build/target/release/iphone-control /usr/local/bin/
-COPY delegate/phone.py delegate/renew.py delegate/worker.py delegate/
+COPY delegate/phone.py delegate/renew.py delegate/worker.py delegate/oauth_login.py delegate/onboard.py delegate/
 ENV HOME=/credentials BACKEND=outbound SKYDIVE_PYTHON=/usr/local/bin/python BIND=0.0.0.0
 USER relay
 ENTRYPOINT ["iphone-control"]

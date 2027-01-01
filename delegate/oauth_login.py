@@ -70,11 +70,44 @@ async def authorize():
     finally:
         await runner.cleanup()
 
+    return await exchange(code, verifier, CALLBACK)
+
+
+async def device_login():
+    # Codex device authorization uses a provider-issued PKCE verifier.
+    base = ISSUER + "/api/accounts/deviceauth/"
+    async with asyncio.timeout(900), aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=20), raise_for_status=False
+    ) as http:
+        async with http.post(base + "usercode", json={"client_id": CLIENT_ID},
+                             allow_redirects=False) as r:
+            if r.status != 200:
+                raise SystemExit(f"Device login unavailable (HTTP {r.status})")
+            info = await r.json()
+        code = info.get("user_code") or info["usercode"]
+        print(f"Open {ISSUER}/codex/device and enter {code}. Do not share this code.", flush=True)
+        interval = max(1, int(info.get("interval") or 5))
+        while True:
+            await asyncio.sleep(interval)
+            async with http.post(base + "token", allow_redirects=False, json={
+                "device_auth_id": info["device_auth_id"], "user_code": code
+            }) as r:
+                if r.status in (403, 404):
+                    continue
+                if r.status != 200:
+                    raise SystemExit(f"Device approval failed (HTTP {r.status})")
+                result = await r.json()
+                break
+    return await exchange(result["authorization_code"], result["code_verifier"],
+                          ISSUER + "/deviceauth/callback")
+
+
+async def exchange(code, verifier, redirect):
     body = {
         "grant_type": "authorization_code",
         "code": code,
         "client_id": CLIENT_ID,
-        "redirect_uri": CALLBACK,
+        "redirect_uri": redirect,
         "code_verifier": verifier,
     }
     start = time.time()
@@ -140,14 +173,17 @@ async def main():
     parser.add_argument(
         "--existing", action="store_true", help="Verify a previously isolated grant"
     )
+    parser.add_argument("--device", action="store_true", help="Sign in from another device")
     args = parser.parse_args()
     path = args.directory / "skydive.json"
     if args.existing:
         if not args.verify or not path.is_file():
             parser.error("Expected --verify and an existing grant")
     else:
-        args.directory.mkdir(mode=0o700, exist_ok=False)
-        grant = await authorize()
+        args.directory.mkdir(mode=0o700, exist_ok=True)
+        if path.exists() or args.directory.stat().st_mode & 0o077:
+            parser.error("Use a private directory without an existing grant")
+        grant = await (device_login() if args.device else authorize())
         save(path, grant)
         print("New grant saved. Refresh token present.", flush=True)
     if args.verify:

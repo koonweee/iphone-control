@@ -11,9 +11,10 @@ targets:
   Runner:
     type: application
     platform: iOS
-    sources: [Host.swift, AgentRing.swift, Approval.swift, Shared.swift, Assets.xcassets]
+    sources: [Host.swift, Pairing.swift, AgentRing.swift, Approval.swift, Shared.swift, Assets.xcassets]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.example.iphonecontrol.xctrunner
+      INFOPLIST_KEY_NSCameraUsageDescription: Scan the one-time pairing code for your relay.
       INFOPLIST_KEY_NSSupportsLiveActivities: YES
       INFOPLIST_KEY_CFBundleDisplayName: iPhone Control
       INFOPLIST_KEY_UILaunchScreen_Generation: YES

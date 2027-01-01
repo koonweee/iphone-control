@@ -64,6 +64,11 @@ final class Outbound {
         }
         var reply = Data([82]) // R
         switch op {
+        case "apps":
+          guard control.unlocked, control.streamID == nil else { return }
+          let apps = InstalledApplications()
+          reply.append(try JSONSerialization.data(withJSONObject: ["apps": apps]))
+          reply.append(10)
         case "assist":
           guard let id = command["id"] as? String, UUID(uuidString: id) != nil,
             let message = command["instruction"] as? String, control.streamID != nil else { return }

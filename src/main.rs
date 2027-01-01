@@ -177,7 +177,7 @@ async fn main() -> Result<()> {
                 var("APNS_TOPIC")?,
                 &var("APNS_ENV")?,
                 &secret("APNS_KEY_FILE")?,
-                &secret("APNS_TOKEN_FILE")?,
+                std::path::Path::new(&var("KEY_FILE")?).with_file_name("push.json"),
             )?)
         } else {
             None

@@ -72,7 +72,7 @@ fn fail(reason: &str) -> Reply {
 
 #[tool_router]
 impl Skydive {
-    /// Request one attended objective. Skydive chooses and opens apps from the objective. Return to ChatGPT by default, set return_to_chatgpt=false to leave the result visible. Tell owner to tap the notification and unlock if needed. Immediately call iphone_wait_for_control until terminal. Approval automatically starts Skydive and shares the live display. Never resend.
+    /// Request one attended objective. Skydive chooses and opens apps from the objective. Return to ChatGPT by default, set return_to_chatgpt=false to leave the result visible. Tell owner to tap the notification or approve in iPhone Control. Immediately call iphone_wait_for_control until terminal. Approval automatically starts Skydive and shares the live display. Never resend.
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = true,
@@ -128,7 +128,7 @@ impl Skydive {
 #[tool_handler(router=self.tool_router)]
 impl ServerHandler for Skydive {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Request once, tell owner to tap and unlock, then immediately wait repeatedly on the same ID until terminal. Execution starts automatically. Skydive chooses and opens apps from the objective. Return to ChatGPT by default unless the result must remain visible. Keep waiting during owner assistance. Incomplete reports are not success. Never retry a failed delegation automatically.")
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Request once, tell owner to tap the notification or approve in iPhone Control, then immediately wait repeatedly on the same ID until terminal. Execution starts automatically. Skydive chooses and opens apps from the objective. Return to ChatGPT by default unless the result must remain visible. Keep waiting during owner assistance. Incomplete reports are not success. Never retry a failed delegation automatically.")
     }
 }
 

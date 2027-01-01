@@ -18,8 +18,10 @@ if not bid.endswith('.xctrunner'):
 private = Path('secrets')
 if private.stat().st_mode & 0o077:
     sys.exit('Require private secrets directory')
-ip = (private/'runner-ip').read_text()
-if ipaddress.ip_address(ip) not in ipaddress.ip_network('100.64.0.0/10'):
+manual = sys.argv[1:] == ['--manual']
+if sys.argv[1:] and not manual: sys.exit('Only --manual is supported')
+ip = (private/'runner-ip').read_text() if manual else None
+if manual and ipaddress.ip_address(ip) not in ipaddress.ip_network('100.64.0.0/10'):
     sys.exit('Require Tailscale IPv4 with no trailing newline')
 
 
@@ -51,6 +53,9 @@ target = ['--device',phone['identifier']]
 device('device','info','ddiServices',*target)
 device('device','install','app',*target,str(app))
 print('Installed iPhone Control')
+if not manual:
+    print('Open the app and pair with the relay QR. No USB configuration transferred.')
+    sys.exit(0)
 key = private/'runner-device'
 if not key.exists():
     with key.open('x') as out:

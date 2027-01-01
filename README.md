@@ -14,7 +14,8 @@ Your agent sets the goal. Skydive watches the live screen and decides where to t
 ## Requirements
 
 - A ChatGPT subscription with Skydive access. This project uses an unofficial client.
-- An iPhone running iOS 27 with Developer Mode enabled. You’ll need a Mac with Xcode and an Apple Developer team with push notifications enabled to sign and sideload the app.
+- An iPhone running iOS 27 with Developer Mode and XCTest developer services. We tested installation with Xcode on a Mac.
+- [Apple Developer Program membership](https://developer.apple.com/programs/enroll/) (US$99/year) for signing and push notifications.
 - A self-hosted Docker relay with OAuth and a public HTTPS endpoint that supports WebSockets.
 
 ## Architecture

@@ -20,8 +20,8 @@ back to ChatGPT. Verify the actual app, destination and outcome from the returne
 unconfirmed return separately from the task outcome and release. If evidence is
 missing, label the reported result unverified and explain the capture failure.
 
-On awaiting_owner tell the owner to tap the iPhone notification and unlock if
-needed. Immediately call iphone_wait_for_control with the returned request_id.
+On awaiting_owner tell the owner to tap the notification and unlock if needed.
+If the banner is missing, open iPhone Control and check for requests. Immediately call iphone_wait_for_control with the returned request_id.
 Do not wait for a chat reply. Continue calling it immediately on awaiting_owner,
 starting or ready. Each call waits through intermediate states for a final result or 20 seconds total. Execution starts automatically
 after approval and runner readiness, even between calls. Never send a second
