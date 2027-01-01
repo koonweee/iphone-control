@@ -144,7 +144,11 @@ class CommandTiming:
             del self.rows[next(iter(self.rows))]
 
 
-PRESS = {"home": "home", "cmd+space": "spotlight", "cmd+a": "select_all"}
+COMMAND_KEYS = {"cmd", "command", "meta"}
+PRESS = {"home": "home", "cmd+space": "spotlight", "cmd+a": "select_all",
+         "command+space": "spotlight", "command+a": "select_all"}
+HOTKEY = {"spotlight": "spotlight", "show_spotlight": "spotlight",
+          "cmd_space": "spotlight", "select_all": "select_all", "cmd_a": "select_all"}
 
 
 def nonvisual(update):
@@ -153,7 +157,9 @@ def nonvisual(update):
     if kind in ("computer.sleep", "computer.confirm"):
         return True
     if kind == "computer.press":
-        return str(cmd.get("key")).lower() in ("home", "cmd+space")
+        return PRESS.get(str(cmd.get("key")).lower()) in ("home", "spotlight")
+    if kind == "computer.hotkey":
+        return HOTKEY.get(str(cmd.get("name")).lower()) == "spotlight"
     if kind == "computer.ink" and cmd.get("tool") == "text1":
         text = cmd.get("text")
         if isinstance(text, str):
@@ -482,6 +488,7 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
     cursor = None
     dragging = None
     deferred = None
+    modifier = None
     count = 0
     timeout_scope = asyncio.timeout(timeout)
     async with timeout_scope:
@@ -489,6 +496,9 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
             async for event in session.events():
                 if event.action is None:
                     if event.update.op == Operation.READY:
+                        if modifier is not None:
+                            acknowledge(modifier, stale=True)
+                            modifier = None
                         # A rejected move must not leave an old target armed.
                         if dragging:
                             finish_contact(dragging)
@@ -519,6 +529,21 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
                         finish_contact(dragging, stale=stale)
                         cursor = None
                     dragging = None
+                shortcut = None
+                if modifier is not None:
+                    # A Command chord is one atomic iOS input. Never hold a real key
+                    # across commands or acknowledge the modifier ahead of the chord.
+                    if modifier in session._pending_results:
+                        if kind == "computer.press" and str(value).lower() in ("space", "a"):
+                            shortcut = PRESS["cmd+" + value.lower()]
+                            pair_id = modifier
+                        else:
+                            acknowledge(modifier)
+                    modifier = None
+                elif kind == "computer.press":
+                    shortcut = PRESS.get(str(value).lower())
+                elif kind == "computer.hotkey":
+                    shortcut = HOTKEY.get(str(value).lower())
                 if stale or kind == "invalid":
                     cursor = dragging = None
                 elif kind == "computer.sleep":
@@ -532,14 +557,14 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
                     ok = update.command.get("tool") == "text1" and bool(content)
                     if ok:
                         session.record_line(update, content)
-                elif (
-                    kind == "computer.press"
-                    and (key := PRESS.get(str(value).lower()))
-                    and hasattr(screen, "press")
-                ):
+                elif kind == "computer.hold" and str(value).lower() in COMMAND_KEYS and hasattr(screen, "press"):
+                    cursor = None
+                    modifier = update.command_id
+                    continue
+                elif shortcut and hasattr(screen, "press"):
                     cursor = None
                     refs = (update.capture_ms,) if visual else ()
-                    ok = await dispatch(refs, screen.press, key)
+                    ok = await dispatch(refs, screen.press, shortcut)
                     stale = not ok
                     count += int(ok)
                 elif (
@@ -596,7 +621,7 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
                             count += int(ok)
                         finish_contact(dragging, ok, stale)
                         cursor = None
-                    elif not dragging and value in (None, "left"):
+                    elif value in (None, "left") or str(value).lower() in COMMAND_KEYS:
                         ok = True  # No contact is physically held between gestures.
                     dragging = None
                 elif (

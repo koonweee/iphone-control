@@ -150,6 +150,24 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                          [dict(type="spotlight"), dict(type="select_all"),
                           dict(type="type", text="Phone Lab")])
 
+    async def test_hotkeys_and_modifier_chord(self):
+        result = await self.execute([
+            dict(type="computer.hotkey", name="spotlight"),
+            dict(type="computer.hotkey", name="select_all"),
+            dict(type="computer.hold", key="Command"),
+            dict(type="computer.press", character="a"),
+            dict(type="computer.release", key="Command"), finish])
+        self.assertEqual(result["actions"], 3)
+        self.assertEqual([c.args[0]["type"] for c in self.p.step.await_args_list],
+                         ["spotlight", "select_all", "select_all"])
+        self.assertTrue(all(r[1] == "succeeded" for r in self.live.results))
+
+    async def test_modifier_cannot_leak_to_unrelated_press(self):
+        await self.execute([dict(type="computer.hold", key="cmd"), sleep(1),
+                            dict(type="computer.press", key="a"),
+                            dict(type="computer.hotkey", name="paste"), finish])
+        self.p.step.assert_not_awaited()
+
     async def test_only_spotlight_can_run_without_field_context(self):
         task = asyncio.create_task(self.execute())
         await self.live.started.wait()
