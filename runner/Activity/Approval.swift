@@ -37,8 +37,6 @@ struct Approval {
   }
 
   struct Display {
-    var outbound = false
-
     var accent: String?
   }
 
@@ -56,10 +54,9 @@ struct Approval {
     else { return nil }
     let proof = sign("ack-v2/\(message)")
     guard ack["proof"] == proof else { return nil }
-    guard event == "approve", let accent=ack["accent"],
-      ack["display_proof"] == sign("display-v2/\(proof)/\(accent)") else { return Display() }
-    var display = Display(accent: accent.isEmpty ? nil : accent)
-    display.outbound = ack["outbound"] == sign("outbound-v1/\(proof)")
-    return display
+    guard event == "approve" else { return Display() }
+    guard let accent = ack["accent"],
+      ack["display_proof"] == sign("display-v2/\(proof)/\(accent)") else { return nil }
+    return Display(accent: accent.isEmpty ? nil : accent)
   }
 }

@@ -10,21 +10,21 @@ topic=$(sed -n 's/^APNS_TOPIC=//p' "$home/secrets/apns.env")
 team=$(sed -n 's/^APNS_TEAM_ID=//p' "$home/secrets/apns.env")
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]]
 mkdir -p .refs/{profile-lab,profile-runner}
-cp scripts/{Lab,OrderLab}.swift tests/phone/Display.swift .refs/profile-lab/
+cp scripts/{Lab,OrderLab}.swift .refs/profile-lab/
 cp runner/Activity/*.swift .refs/profile-runner/
 for spec in runner/Activity/project.yml tests/phone/project.yml; do
-  out=.refs/profile-runner/base.yml
+  out=.refs/profile-runner/project.yml
   if [[ "$spec" == tests/* ]]; then out=.refs/profile-lab/project.yml; fi
   sed "s/com[.]example[.]iphonecontrol/${topic%.xctrunner}/g" "$spec" > "$out"
 done
-cp tests/phone/native.yml .refs/profile-runner/project.yml
+ditto tests/phone/Assets.xcassets .refs/profile-lab/Assets.xcassets
 cp runner/Push.entitlements .refs/profile-runner/Lab.entitlements
 ditto runner/Assets.xcassets .refs/profile-runner/Assets.xcassets
 build() (
   cd ".refs/profile-$1"
   "$gen" generate
-  xcodebuild -jobs 2 -project "$2.xcodeproj" -scheme "$3" -configuration Debug -destination generic/platform=iOS -derivedDataPath derived DEVELOPMENT_TEAM="$team" ATTENDED_PROFILE=YES SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG ATTENDED_PROFILE NATIVE_CAPTURE OUTBOUND" CURRENT_PROJECT_VERSION="$4" build >build.log 2>&1 || { grep -E 'error:|undefined symbol' build.log | head -10; exit 1; }
+  xcodebuild -jobs 2 -project "$2.xcodeproj" -scheme "$3" -configuration Debug -destination generic/platform=iOS -derivedDataPath derived DEVELOPMENT_TEAM="$team" CURRENT_PROJECT_VERSION="$4" build >build.log 2>&1 || { grep -E 'error:|undefined symbol' build.log | head -10; exit 1; }
   codesign --verify --deep --strict "derived/Build/Products/Debug-iphoneos/$3.app"
 )
-build runner ControlActivity Runner 53
-if [[ "${1:-}" != --runner-only ]]; then build lab PhoneLab PhoneLab 1.3.1; fi
+build runner ControlActivity Runner 54
+if [[ "${1:-}" != --runner-only ]]; then build lab PhoneLab PhoneLab 1.3.2; fi

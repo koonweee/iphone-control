@@ -25,7 +25,7 @@ class WarmWorker(unittest.TestCase):
         from worker import Operation, TypedSession, PhoneActions
 
         for text, expected in [("HELP: Sign in.", "Sign in."), ("HELP:", ""), (None, "")]:
-            session = Mock(_space=PhoneActions(), direct=False, timing=None, trace=None, can_assist=True, lines=[])
+            session = Mock(_space=PhoneActions(), timing=None, trace=None, lines=[])
             command = ({"type": "computer.ink", "tool": "text1", "text": text, "points":["1,2"]}
                        if text else {"type": "computer.confirm"})
             update = SimpleNamespace(op=Operation.READY, command=command, capture_ms=1,command_type=None)
@@ -42,7 +42,6 @@ class WarmWorker(unittest.TestCase):
         from worker import Operation, TypedSession, PhoneActions, SkydiveSession
 
         session = object.__new__(TypedSession)
-        session.direct, session.can_assist = False, True
         session._space = PhoneActions()
         session.frames, session._begin_shutdown = Mock(), Mock()
         session.frames.lookup.return_value = SimpleNamespace(width=8,height=8)
@@ -91,9 +90,6 @@ class WarmWorker(unittest.TestCase):
             async def model(signal, phone, *args, **kwargs):
                 phone.continuous.session = SimpleNamespace(rtc_events=[], rtc_cause=None)
                 self.assertIsInstance(phone, Phone)
-                self.assertTrue(phone.can_assist)
-                self.assertFalse(hasattr(phone, "switch"))
-                self.assertNotIn("budget", kwargs)
                 self.assertTrue(all(loop.is_closed() for loop in sessions))
                 sessions.append(asyncio.get_running_loop())
                 tokens.append(os.environ["SKYDIVE_TOKEN"])
@@ -115,7 +111,7 @@ class WarmWorker(unittest.TestCase):
             output = StringIO()
             with (
                 patch.dict(os.environ, {"HOME": tmp}, clear=True),
-                patch.object(sys, "argv", ["phone.py", "--warm"]),
+                patch.object(sys, "argv", ["phone.py"]),
                 patch.object(sys, "stdin", StringIO(lines)),
                 patch.object(Video, "open", open_video),
                 patch("phone.run", model),
@@ -149,7 +145,7 @@ class WarmWorker(unittest.TestCase):
         cfg = dict(instruction="private")
         output = StringIO()
         with (
-            patch.object(sys, "argv", ["phone.py", "--warm"]),
+            patch.object(sys, "argv", ["phone.py"]),
             patch.object(sys, "stdin", StringIO("begin\n" + json.dumps(cfg) + "\n")),
             patch.object(Video, "open", opened),
             patch("phone.access", return_value="fake"),

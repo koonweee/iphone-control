@@ -80,9 +80,6 @@ struct OrderLab: View {
             }
         }
         #endif
-        #if OUTBOUND_PIPELINE
-        .onAppear { FixtureAudit.record("list") }
-        #endif
         .navigationDestination(for: Int.self) { index in
             let order = Purchase.orders[index]
             List {
@@ -101,17 +98,7 @@ struct OrderLab: View {
                     LabeledContent("Run code", value: String(run.uuidString.prefix(6)) + "-" + String(order.id + 1)).monospacedDigit()
                 }
             }
-            #if OUTBOUND_PIPELINE
-            .onAppear {
-                FixtureAudit.record(order.id == 12 ? "target" : "other")
-                let code = String(run.uuidString.prefix(6)) + "-" + String(order.id + 1)
-                try? code.write(to: URL.libraryDirectory.appending(path: "pipeline-code"), atomically: true, encoding: .utf8)
-            }
-            #endif
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Reset lab") {
-                #if OUTBOUND_PIPELINE
-                FixtureAudit.record("reset")
-                #endif
                 reset()
             } } }
             .navigationTitle("Order details").navigationBarTitleDisplayMode(.inline)

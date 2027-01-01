@@ -32,7 +32,6 @@ impl Pool {
                     "delegate/phone.py"
                 },
             )
-            .arg("--warm")
             .env_clear()
             .env("HOME", std::env::var_os("HOME").unwrap_or_default())
             .stdin(Stdio::piped())

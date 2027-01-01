@@ -117,7 +117,6 @@ class Video:
 
 class Live:
     fps = 15
-    direct = True
 
     def __init__(self, phone, source):
         self.source = source
@@ -171,7 +170,6 @@ class Live:
 
 
 class Phone:
-    can_assist = True
 
     def __init__(self):
         self.display = Video()
@@ -257,7 +255,7 @@ async def main():
     try:
         async with phone.display.open(cfg):
             result = await run(
-                offer(context, low=True),
+                offer(context),
                 phone,
                 cfg["instruction"],
                 phone.tap,

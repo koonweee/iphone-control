@@ -311,9 +311,15 @@ pub(super) struct Gate {
 }
 impl Gate {
     pub(super) fn new(alerts: Option<crate::apns::Apns>, client: reqwest::Client) -> Result<Self> {
-        if alerts.is_none() && !crate::lab_alerts() {
-            return Ok(Self::default());
-        }
+        ensure!(
+            alerts.is_some() || crate::lab_alerts(),
+            "Missing APNs configuration"
+        );
+        let key = crate::secret("KEY_FILE")?;
+        ensure!(
+            key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
+            "Invalid runner key"
+        );
         let mut url = reqwest::Url::parse(&std::env::var("MCP_URL")?)?;
         ensure!(
             url.scheme() == "https"
@@ -336,7 +342,7 @@ impl Gate {
                         .to_owned(),
                 )
             },
-            key: crate::secret("KEY_FILE")?,
+            key,
             url: url.to_string(),
             client,
             sender: alerts.map(|w| Arc::new(Mutex::new(w))),
@@ -363,21 +369,13 @@ impl Gate {
                         .ok_or(StatusCode::FORBIDDEN)?;
                     let approved = e.event == "approve";
                     let mut t = ticket.lock().unwrap();
-                    if crate::setting("BACKEND", "") == "outbound"
-                        && e.event == "ready"
-                        && t.link.is_none()
-                    {
+                    if e.event == "ready" && t.link.is_none() {
                         return Err(StatusCode::FORBIDDEN);
                     }
                     let proof = t.event(&gate.key, e).ok_or(StatusCode::FORBIDDEN)?;
                     let mut response = json!({"proof":proof});
                     // Display hints are private to the phone, never part of APNs.
                     if approved {
-                        if crate::setting("BACKEND", "") == "outbound" {
-                            response["outbound"] =
-                                json!(sign(&gate.key, &format!("outbound-v1/{proof}")));
-                        }
-
                         response["accent"] = json!(t.accent);
                         response["display_proof"] =
                             json!(sign(&gate.key, &format!("display-v2/{proof}/{}", t.accent)));
@@ -386,9 +384,6 @@ impl Gate {
                 }),
             )
             .layer(DefaultBodyLimit::max(1024));
-        if crate::setting("BACKEND", "") != "outbound" {
-            return router;
-        }
         let gate = self.clone();
         router.route(
             "/control-ws",
@@ -511,15 +506,10 @@ impl Skydive {
         let Some(owner) = caller(&ctx) else {
             return fail("Authenticated caller required");
         };
-        let Ok(mut lock) = self.relay.phone.clone().try_lock_owned() else {
+        let Ok(lock) = self.exclusive.clone().try_lock_owned() else {
             return fail("Phone busy. No new request.");
         };
         // The owned mutex stays with the ticket through approval and release.
-        let phone = &mut lock.0;
-        phone.expire();
-        if phone.lease.is_some() {
-            return fail("Phone busy");
-        }
         let sender = self.gate.sender.clone();
         if self
             .gate
@@ -573,7 +563,6 @@ impl Skydive {
             }
         });
         tokio::spawn(async move {
-            let phone = &mut lock.0;
             if let Some(until) = dispatch(&ticket).await {
                 // The execution owner enforces the same deadline with select!
                 // and preserves precise counters during bounded release.
@@ -582,19 +571,19 @@ impl Skydive {
                     t.execution_owned = true;
                     t.link.clone()
                 };
-                phone.dev.link(link.clone());
-                phone.dev.session_key(key.clone());
+                let Some(link) = link else {
+                    ticket.lock().unwrap().change(Phase::Failed);
+                    return;
+                };
+                let mut phone = Runner {
+                    link: link.clone(),
+                    key,
+                    progress: None,
+                };
                 let mut changes = ticket.lock().unwrap().changes.subscribe();
                 let mut stats = Stats::default();
                 stats.session = ticket.lock().unwrap().session;
                 stats.log("execution_started");
-                let disconnected = async {
-                    if let Some(active) = link.as_ref() {
-                        active.closed().await
-                    } else {
-                        std::future::pending::<()>().await
-                    }
-                };
                 let budget = Budget {
                     deadline: watch::channel((until, false)).0,
                 };
@@ -607,18 +596,17 @@ impl Skydive {
                         }else{stats.reason="execution_timeout";}
                         Some(stats.failure())
                     },
-                    _=disconnected=>{
+                    _=link.closed()=>{
                         if stats.transport.is_null(){stats.at("transport","disconnected");}
                         Some(stats.failure())
                     },
-                    r=execute(phone,goal,pool,key,link.clone(),&mut stats,&budget)=>Some(r)
+                    r=execute(&mut phone,goal,pool,&mut stats,&budget)=>Some(r)
                 };
                 // Freeze the original failure before Stop can add delay or change the socket state.
                 if stats.transport.is_null()
                     && result.as_ref().is_some_and(|r| r.is_error == Some(true))
-                    && let Some(active) = &link
                 {
-                    stats.transport = active.diagnostics();
+                    stats.transport = link.diagnostics();
                 }
                 if result.is_none() && stats.stage == "assistance" {
                     stats.log("assistance_cancelled");
@@ -629,12 +617,9 @@ impl Skydive {
                     && stats.cleanup_error.is_none()
                 {
                     stats.released = matches!(
-                        tokio::time::timeout(Duration::from_secs(2), phone.dev.stop_runner()).await,
+                        tokio::time::timeout(Duration::from_secs(2), phone.stop_runner()).await,
                         Ok(Ok(()))
                     );
-                } else if result.is_none() && link.is_none() {
-                    let _ =
-                        tokio::time::timeout(Duration::from_secs(2), phone.dev.stop_runner()).await;
                 }
                 {
                     let mut t = ticket.lock().unwrap();
@@ -654,8 +639,6 @@ impl Skydive {
                         t.change(if ok { stats.terminal } else { Phase::Failed });
                     }
                 }
-                phone.dev.link(None);
-                phone.dev.session_key(gate.key.clone());
             }
             drop(lock);
             let previous = Arc::downgrade(&ticket);

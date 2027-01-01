@@ -14,8 +14,6 @@ use worker::{Pool, Stats};
 // Count requests sent for execution, including confirmed device rejections.
 // A double tap is one submission. Assistance never resets this counter.
 const SUBMISSION_LIMIT: u32 = 100;
-// Verified against the paired iPhone's installed app inventory.
-const CHATGPT: &str = "com.openai.chat";
 fn default_return() -> bool {
     true
 }
@@ -43,13 +41,12 @@ struct TicketId {
 #[derive(Clone)]
 pub struct Skydive {
     gate: Gate,
-    relay: Relay,
+    exclusive: Arc<Mutex<()>>,
     pool: Pool,
     tool_router: ToolRouter<Self>,
 }
 impl Skydive {
     pub fn new(
-        relay: Relay,
         executable: String,
         alerts: Option<crate::apns::Apns>,
         client: reqwest::Client,
@@ -57,7 +54,7 @@ impl Skydive {
         let gate = Gate::new(alerts, client)?;
         Ok(Self {
             gate,
-            relay,
+            exclusive: Default::default(),
             pool: Pool::new(executable),
             tool_router: Self::tool_router(),
         })
@@ -132,21 +129,48 @@ impl ServerHandler for Skydive {
     }
 }
 
+// Validate the worker wire format before forwarding the original coordinates.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[allow(dead_code)]
+enum Input {
+    Tap {
+        x: f64,
+        y: f64,
+    },
+    DoubleTap {
+        x: f64,
+        y: f64,
+    },
+    Drag {
+        x: f64,
+        y: f64,
+        to_x: f64,
+        to_y: f64,
+    },
+    Type {
+        text: String,
+    },
+    Home {},
+    Spotlight {},
+    SelectAll {},
+}
+
 async fn execute(
-    phone: &mut Phone,
+    phone: &mut Runner,
     goal: Goal,
     pool: Pool,
-    key: String,
-    link: Option<crate::outbound::Link>,
     stats: &mut Stats,
     budget: &approval::Budget,
 ) -> Reply {
-    phone.dev.progress(
+    phone.progress(
         "starting",
         Some("Attended task"),
         goal.agent_name.as_deref(),
         goal.agent_color.as_deref(),
     );
+    let link = phone.link.clone();
+    let key = phone.key.clone();
     let ready = pool.checkout().await;
     let (mut process, warm) = match ready {
         Ok(w) => w,
@@ -167,7 +191,7 @@ async fn execute(
             stats.at("video", "video_setup_failed");
             let mut pump = tokio::task::JoinSet::new();
             let (ip, port, secret) = {
-                let link = link.clone().context("outbound required")?;
+                let link = link.clone();
                 let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
                 let port = listener.local_addr()?.port();
                 let secret = Uuid::new_v4().to_string();
@@ -208,7 +232,6 @@ async fn execute(
                 let current = value["stream"].as_str().context("Missing screen binding")?;
                 Uuid::parse_str(current)?;
                 if let Some(help) = value["help"].as_str() {
-                    let active = link.as_ref().context("outbound required")?;
                     ensure!(value["status"] == "assistance", "invalid assistance");
                     stats.require_capacity()?;
                     pump.shutdown().await;
@@ -226,7 +249,7 @@ async fn execute(
                     stats.at("assistance", "pause_or_resume_failed");
                     stats.log("assistance_requested");
                     let remaining = budget.pause();
-                    active.assist(&key, &previous_help).await?;
+                    link.assist(&key, &previous_help).await?;
                     budget.resume(remaining);
                     stats.log("assistance_continued");
                     stats.at("worker", "premature_exit");
@@ -254,7 +277,7 @@ async fn execute(
                     stats.at("handback", "capture_failed");
                     stats.log("handback_started");
                     pump.shutdown().await;
-                    let (bytes, inspection) = phone.dev.evidence().await?;
+                    let (bytes, inspection) = phone.evidence().await?;
                     if inspection != "ok" {
                         stats.at("handback", inspection);
                         if inspection == "locked" {
@@ -287,25 +310,9 @@ async fn execute(
                             && points.windows(2).all(|w| w[0][2] < w[1][2]),
                         "Invalid contact"
                     );
-                } else if matches!(input["type"].as_str(), Some("spotlight" | "select_all")) {
-                    ensure!(
-                        input.as_object().is_some_and(|v| v.len() == 1),
-                        "Invalid shortcut"
-                    );
                 } else {
-                    let action: Action<f64> = serde_json::from_value(input.clone())?;
-                    ensure!(
-                        matches!(
-                            action,
-                            Action::Home
-                                | Action::Type { .. }
-                                | Action::Tap { mode: None, .. }
-                                | Action::DoubleTap { .. }
-                                | Action::Drag { .. }
-                        ),
-                        "Gesture unavailable"
-                    );
-                    if let Action::Type { text } = &action {
+                    let _: Input = serde_json::from_value(input.clone())?;
+                    if let Some(text) = input["text"].as_str() {
                         ensure!(
                             !text.is_empty()
                                 && text.len() <= 4096
@@ -322,9 +329,9 @@ async fn execute(
                 stats.at("gesture", "acknowledgement_missing");
                 stats.submitted += 1;
                 stats.log("gesture_submitted");
-                let sample = link.as_ref().and_then(crate::outbound::Link::frame_stages);
+                let sample = link.frame_stages();
                 let sent = Instant::now();
-                let ack = phone.dev.stream_input(&input, current).await?;
+                let ack = phone.stream_input(&input, current).await?;
                 let roundtrip = sent.elapsed();
                 stats.acknowledged += 1;
                 if ack["outcome"] == "rejected" {
@@ -337,10 +344,9 @@ async fn execute(
                 }
                 stats.log("gesture_acknowledged");
                 let mut timing = worker::input_timing(&ack, stats.submitted, roundtrip, sample);
-                if let (Some(capture), Some(start)) = (
-                    link.as_ref().and_then(|l| *l.at_ack.borrow()),
-                    ack["input_start"].as_f64(),
-                ) {
+                if let (Some(capture), Some(start)) =
+                    (*link.at_ack.borrow(), ack["input_start"].as_f64())
+                {
                     let offset = capture - start;
                     if (-90.0..90.0).contains(&offset) {
                         timing["latest_capture_minus_input_at_ack_us"] =
@@ -357,13 +363,13 @@ async fn execute(
     let result: Result<u32> = task.await;
     if result.is_ok() {
         stats.at("release", "shutdown_unconfirmed");
-    } else if let Some(active) = &link {
-        stats.transport = active.diagnostics();
+    } else {
+        stats.transport = link.diagnostics();
         if stats.submitted != stats.acknowledged {
             worker::record(stats.session, "input_unconfirmed", stats.transport.clone());
         }
     }
-    stats.released = phone.dev.stop_runner().await.is_ok();
+    stats.released = phone.stop_runner().await.is_ok();
     if !stats.released {
         stats.cleanup_error = Some("shutdown_unconfirmed");
     }
@@ -377,7 +383,7 @@ async fn execute(
 }
 
 async fn return_to_chatgpt(
-    phone: &mut Phone,
+    phone: &mut Runner,
     enabled: bool,
     phase: approval::Phase,
 ) -> &'static str {
@@ -387,11 +393,7 @@ async fn return_to_chatgpt(
     if !enabled {
         return "opted_out";
     }
-    match phone
-        .dev
-        .execute(Command("activate_app", json!({"bundle_id":CHATGPT})))
-        .await
-    {
+    match phone.return_to_chatgpt().await {
         Ok(_) => "requested",
         Err(_) => "unconfirmed",
     }
@@ -413,9 +415,13 @@ mod tests {
             serde_json::from_value(json!({"instruction":"show","return_to_chatgpt":false}))
                 .unwrap();
         assert!(!opt.return_to_chatgpt);
-        let mut phone = super::super::tests::phone();
-        phone.lease = None;
-        let task = phone.checked().await.unwrap().app;
+        let (link, peer) = crate::outbound::pair();
+        drop(peer);
+        let mut phone = Runner {
+            key: String::new(),
+            link,
+            progress: None,
+        };
         use approval::Phase::*;
         for phase in [Incomplete, ConfirmationRequired, Cancelled, Expired, Failed] {
             assert_eq!(return_to_chatgpt(&mut phone, true, phase).await, "skipped");
@@ -424,12 +430,17 @@ mod tests {
             return_to_chatgpt(&mut phone, false, Completed).await,
             "opted_out"
         );
-        assert_eq!(phone.checked().await.unwrap().app, task);
         assert_eq!(
             return_to_chatgpt(&mut phone, true, Completed).await,
-            "requested"
+            "unconfirmed"
         );
-        assert_eq!(phone.checked().await.unwrap().app, CHATGPT);
-        assert!(phone.lease.is_none());
+    }
+    #[test]
+    fn fixed_inputs_only() {
+        for name in ["home", "spotlight", "select_all"] {
+            assert!(serde_json::from_value::<Input>(json!({"type":name})).is_ok());
+            assert!(serde_json::from_value::<Input>(json!({"type":name,"extra":true})).is_err());
+        }
+        assert!(serde_json::from_value::<Input>(json!({"type":"unknown"})).is_err());
     }
 }

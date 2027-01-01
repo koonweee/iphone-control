@@ -1,4 +1,4 @@
-#if OUTBOUND && ATTENDED_PROFILE
+import XCTest
 import Foundation
 import UIKit
 
@@ -107,12 +107,9 @@ final class Outbound {
           reply.append(try JSONSerialization.data(withJSONObject:["status":status]))
           reply.append(10)
           reply.append(jpeg)
-        case "execute":
-          // Post-evidence return. Acknowledge the request, never infer visibility.
-          guard control.unlocked, control.streamID == nil,
-            let actions = command["commands"] as? [Object], actions.count == 1,
-            actions[0]["op"] as? String == "activate_app" else { return }
-          try control.perform(actions[0], on: [:])
+        case "return_to_chatgpt":
+          guard control.unlocked, control.streamID == nil, getenv("CONTROL_REVOKED") == nil else {return}
+          XCUIApplication(bundleIdentifier: "com.openai.chat").activate()
           reply.append(Data("{}\n".utf8))
         default: return
         }
@@ -168,4 +165,3 @@ private final class SampleSender: @unchecked Sendable {
     }
   }
 }
-#endif

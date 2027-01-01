@@ -1,17 +1,15 @@
 mod apns;
 mod auth;
-mod device;
 
 mod outbound;
 mod runner;
-mod timing;
 mod tools;
 use anyhow::{Context, Result, ensure};
 use axum::{Router, routing::get};
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
-use std::{env::var, net::Ipv4Addr, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+use std::{env::var, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
 
 fn secret(name: &str) -> Result<String> {
     let p = var(name).with_context(|| format!("Missing {name}"))?;
@@ -65,71 +63,9 @@ async fn main() -> Result<()> {
                 ),
         )
         .init();
-    let backend = setting("BACKEND", "mock");
-    let outbound = backend == "outbound";
-    ensure!(
-        !outbound || var("SKYDIVE_PYTHON").is_ok(),
-        "Outbound requires delegation"
-    );
     let tunnel = setting("OUTBOUND_TUNNEL", "");
-    let behind_tunnel = outbound && matches!(tunnel.as_str(), "1" | "docker");
-    let attended = behind_tunnel || matches!(backend.as_str(), "attended-lab" | "attended-general");
-    let dev: Box<dyn device::Device> = match backend.as_str() {
-        "outbound" | "runner-sim" | "runner-device" | "attended-general" | "attended-lab" => {
-            let addr = if !outbound && backend != "runner-sim" {
-                let ip: Ipv4Addr = var("PHONE_IP")?.parse()?;
-                ensure!(
-                    u32::from(ip) >> 22 == u32::from(Ipv4Addr::new(100, 64, 0, 0)) >> 22,
-                    "Use Tailscale IPv4"
-                );
-                ip
-            } else {
-                Ipv4Addr::LOCALHOST
-            };
-            let key = secret("KEY_FILE")?;
-            ensure!(
-                key.len() == 64 && key.bytes().all(|v| v.is_ascii_hexdigit()),
-                "Invalid runner key"
-            );
-            Box::new(runner::Runner {
-                addr,
-                outbound,
-                link: None,
-                progress: None,
-                apps_file: var("APPS_FILE").ok(),
-                lab: (backend == "attended-lab")
-                    .then(|| runner::Lab::new(&var("LAB_FIXTURE")?))
-                    .transpose()?,
-                key,
-                max_edge: number("MAX_EDGE", 1688, 4096)? as u32,
-            })
-        }
-        "mock" => Box::new(device::Mock {
-            app: "org.example.initial".into(),
-            on: false,
-        }),
-        _ => anyhow::bail!("Unknown backend"),
-    };
-    let physical = outbound || matches!(backend.as_str(), "attended-general" | "runner-device");
-    let stop_on_finish = setting("STOP_ON_FINISH", if physical { "true" } else { "false" })
-        .parse::<bool>()
-        .context("STOP_ON_FINISH must be true or false")?;
-    let cfg = tools::Settings {
-        trace: setting("TIMING_TRACE", "false")
-            .parse()
-            .context("Invalid TIMING_TRACE")?,
-        stop_on_finish: stop_on_finish && (physical || backend == "runner-sim"),
-        idle: Duration::from_secs(number("IDLE_SECONDS", 600, 600)?),
-        max: number("MAX_EDGE", 1688, 4096)? as u32,
-        quality: number("JPEG_QUALITY", 87, 100)? as u8,
-        png: match setting("FORMAT", "jpeg").as_str() {
-            "png" => true,
-            "jpeg" => false,
-            _ => anyhow::bail!("Invalid format"),
-        },
-    };
-    let relay = tools::Relay::new(dev, cfg);
-    if attended {
+    let behind_tunnel = matches!(tunnel.as_str(), "1" | "docker");
+    if behind_tunnel {
         // Compose publishes only on host loopback. Native origins must
         // still bind loopback directly.
         let bind = setting("BIND", "127.0.0.1");
@@ -142,7 +78,7 @@ async fn main() -> Result<()> {
             "Attended tunnel requires OAuth and a private origin"
         );
     }
-    let hosts = if setting("AUTH_MODE", "local") == "auth0" && !attended {
+    let hosts = if setting("AUTH_MODE", "local") == "auth0" && !behind_tunnel {
         vec![
             reqwest::Url::parse(&var("MCP_URL")?)?
                 .host_str()
@@ -157,52 +93,33 @@ async fn main() -> Result<()> {
         .with_json_response(true)
         .with_allowed_hosts(hosts)
         .with_allowed_origins(["https://chatgpt.com:443", "https://chat.openai.com:443"])
-        .with_max_request_body_bytes(if var("SKYDIVE_PYTHON").is_ok() {
-            65536
-        } else {
-            32768
-        });
-    let mut callbacks = Router::new();
-    let route = if let Ok(executable) = var("SKYDIVE_PYTHON") {
-        ensure!(
-            matches!(backend.as_str(), "outbound" | "mock")
-                && !runner::profiling()
-                && (stop_on_finish || backend == "mock"),
-            "Invalid delegate configuration"
-        );
-        let alerts = if physical && !lab_alerts() {
-            Some(apns::Apns::new(
-                var("APNS_TEAM_ID")?,
-                var("APNS_KEY_ID")?,
-                var("APNS_TOPIC")?,
-                &var("APNS_ENV")?,
-                &secret("APNS_KEY_FILE")?,
-                std::path::Path::new(&var("KEY_FILE")?).with_file_name("push.json"),
-            )?)
-        } else {
-            None
-        };
-        let sky = tools::skydive::Skydive::new(relay, executable, alerts, client.clone())?;
-        callbacks = sky.callbacks();
-        let service = StreamableHttpService::new(
-            move || Ok(sky.clone()),
-            Arc::new(LocalSessionManager::default()),
-            config,
-        );
-        Router::new().route_service("/mcp", service)
+        .with_max_request_body_bytes(65536);
+    let alerts = if !lab_alerts() {
+        Some(apns::Apns::new(
+            var("APNS_TEAM_ID")?,
+            var("APNS_KEY_ID")?,
+            var("APNS_TOPIC")?,
+            &var("APNS_ENV")?,
+            &secret("APNS_KEY_FILE")?,
+            std::path::Path::new(&var("KEY_FILE")?).with_file_name("push.json"),
+        )?)
     } else {
-        let service = StreamableHttpService::new(
-            move || Ok(relay.clone()),
-            Arc::new(LocalSessionManager::default()),
-            config,
-        );
-        Router::new().route_service("/mcp", service)
+        None
     };
+    let sky =
+        tools::skydive::Skydive::new(setting("SKYDIVE_PYTHON", "python3"), alerts, client.clone())?;
+    let callbacks = sky.callbacks();
+    let service = StreamableHttpService::new(
+        move || Ok(sky.clone()),
+        Arc::new(LocalSessionManager::default()),
+        config,
+    );
+    let route = Router::new().route_service("/mcp", service);
     let app = auth::protect(route, client)?.merge(callbacks);
     let listener =
         tokio::net::TcpListener::bind((setting("BIND", "127.0.0.1").as_str(), port as u16)).await?;
     tracing::info!(port, "listening");
-    if outbound && !behind_tunnel {
+    if !behind_tunnel {
         let tls =
             axum_server::tls_rustls::RustlsConfig::from_pem_file(var("TLS_CERT")?, var("TLS_KEY")?)
                 .await?;
@@ -213,21 +130,12 @@ async fn main() -> Result<()> {
     }
     let serve = axum::serve(listener, app.route("/health", get(|| async { "ok" })))
         .with_graceful_shutdown(shutdown());
-    if backend == "attended-lab" {
-        // Only the isolated counter fixture has a fixed test window.
-        tokio::select! {
-            result = serve => result?,
-            _ = tokio::time::sleep(Duration::from_secs(600)) => tracing::info!("Counter fixture expired"),
-        }
-    } else {
-        serve.await?;
-    }
+    serve.await?;
     Ok(())
 }
 
 fn lab_alerts() -> bool {
-    setting("BACKEND", "") == "outbound"
-        && setting("AUTH_MODE", "local") == "local"
+    setting("AUTH_MODE", "local") == "local"
         && var("LAB_ALERT_FILE").is_ok()
         && var("MCP_URL").is_ok_and(|x| x.starts_with("https://127.0.0.1:"))
 }

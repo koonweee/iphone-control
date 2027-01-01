@@ -1,130 +1,17 @@
-"""Local peer and disposable mock only. No account, desktop or phone."""
-
+"""Local WebRTC peer. No credentials or phone required."""
 import asyncio
-import base64
-import io
 import json
-import os
-import secrets
-import socket
-import subprocess
-import sys
-import tempfile
+import time
 import unittest
-from collections import Counter
-from pathlib import Path
 from unittest.mock import patch
-
-import aiohttp
 from aiortc import RTCPeerConnection, RTCConfiguration, RTCSessionDescription
 from PIL import Image
 from skydive.client import Answer
 from skydive.frame_timing import FrameIndex
-
-from feedback import Feedback
-from live import LiveFrames
-from probe import Card
-from lab_worker import offer, run
-from worker import final
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-class Mock:
-    async def call(self, tool, **args):
-        req = dict(
-            jsonrpc="2.0",
-            id=1,
-            method="tools/call",
-            params=dict(name="iphone_" + tool, arguments=args),
-        )
-        async with self.http.post(self.url, json=req, allow_redirects=False) as resp:
-            resp.raise_for_status()
-            result = (await resp.json())["result"]
-        if result.get("isError"):
-            raise RuntimeError("mock rejected operation")
-        if tool == "finish":
-            return
-        info, image = result["content"][:2]
-        meta = json.loads(info["text"])
-        if meta["backend"] != "mock":
-            raise RuntimeError("unexpected backend")
-        self.sid, self.obs = meta["session_id"], meta["observation_id"]
-        self.image = Image.open(io.BytesIO(base64.b64decode(image["data"]))).convert(
-            "RGB"
-        )
-        self.image = self.image.resize((390, 844))
-
-    async def tap(self, x, y):
-        obs, self.obs = self.obs, None
-        await self.call(
-            "act",
-            session_id=self.sid,
-            observation_id=obs,
-            actions=[dict(type="tap", x=x, y=y)],
-        )
-
+from worker import offer, run
+from phone import Phone
 
 class TestWorker(unittest.IsolatedAsyncioTestCase):
-    async def mock(self, smoke=False):
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name) / "token"
-        token = secrets.token_hex(32)
-        path.write_text(token)
-        path.chmod(0o600)
-        env = dict(
-            BACKEND="mock",
-            AUTH_MODE="local",
-            PORT=str(port),
-            BIND="127.0.0.1",
-            TOKEN_FILE=str(path),
-            MAX_EDGE="844",
-        )
-        proc = subprocess.Popen(
-            [ROOT / "target/debug/iphone-control"],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        self.addCleanup(proc.wait, 5)
-        self.addCleanup(proc.terminate)
-        mock = Mock()
-        mock.url = f"http://127.0.0.1:{port}/mcp"
-        mock.http = aiohttp.ClientSession(
-            headers={
-                "Authorization": "Bearer " + token,
-                "Accept": "application/json, text/event-stream",
-            }
-        )
-        self.addAsyncCleanup(mock.http.close)
-        for _ in range(100):
-            self.assertIsNone(proc.poll())
-            try:
-                async with mock.http.get(f"http://127.0.0.1:{port}/health") as response:
-                    response.raise_for_status()
-                    break
-            except aiohttp.ClientConnectionError:
-                await asyncio.sleep(0.05)
-        else:
-            self.fail("mock startup timed out")
-        if smoke:
-            await asyncio.to_thread(
-                subprocess.run,
-                [sys.executable, "tests/smoke.py"],
-                cwd=ROOT,
-                env=env,
-                check=True,
-                stdout=subprocess.DEVNULL,
-            )
-            return
-        await mock.call("start", app="org.example.fixture0")
-        self.addAsyncCleanup(mock.call, "finish", session_id=mock.sid)
-        return mock
-
     async def exchange(self, screen, scenario, *, live=None):
         if hasattr(screen, "display") and screen.display.latest:
             async def capture():
@@ -163,10 +50,7 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
             await pc.setLocalDescription(await pc.createAnswer())
             return Answer(pc.localDescription.sdp, session_id="local-session")
 
-        instruction = (
-            "Read the display" if not isinstance(screen, Mock) else "Toggle once"
-        )
-
+        instruction = "Read the display"
         async def peer():
             while (message := await incoming.get())["type"] != "input.text.append":
                 pass
@@ -226,45 +110,6 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
                     for _ in range(2):
                         self.assertEqual((await incoming.get())["results"][0]["status"], "succeeded")
                 send(ink, stop)
-            elif scenario in ("pair", "drag"):
-                move = dict(
-                    type="computer.move", x={"absolute": 272}, y={"absolute": 580}
-                )
-                click = dict(type="computer.click", button="left")
-                if scenario == "pair":
-                    send(move, click, click)
-                else:
-                    send(
-                        move,
-                        dict(type="computer.drag", button="left"),
-                        dict(
-                            type="computer.move",
-                            x={"absolute": 101},
-                            y={"absolute": 200},
-                        ),
-                        dict(type="computer.release", button="left"),
-                    )
-                for _ in range(3 if scenario == "pair" else 4):
-                    reply = await incoming.get()
-                    self.assertEqual(reply["results"][0]["status"], "succeeded")
-                await video.recv()
-                send(ink, stop)
-            elif scenario == "tap":
-
-                def green(frame):
-                    r, g, _ = frame.to_image().getpixel((272, 580))
-                    return g > r
-
-                self.assertFalse(green(frame))
-                send(
-                    dict(
-                        type="computer.move", x={"absolute": 272}, y={"absolute": 580}
-                    ),
-                    dict(type="computer.click", button="left"),
-                )
-                while not green(await video.recv()):
-                    pass
-                send(ink, stop)
             elif scenario == "fractional":
                 import time
                 start = time.monotonic()
@@ -304,23 +149,6 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(outcome["code"], "stream_changed")
                 await video.recv()
                 send(dict(ink, text="FINAL skipped"), stop)
-            elif scenario == "unfinished":
-                send(dict(ink, text="not FINAL yet"), stop)
-            elif scenario == "answer_only":
-                send(ink)
-            elif scenario == "expired_report":
-                send(dict(ink, text="FINAL: " + "item " * 1100 + "end"), stop, stale=True)
-            elif scenario == "stale":
-                send(ink, stop, stale=True)
-            elif scenario == "confirm":
-                send(dict(type="computer.confirm"))
-            elif scenario == "wrong_channel":
-                send(dict(type="computer.text", text="green"), stop)
-            elif scenario == "hangup":
-                send(ink, dict(type="computer.hangup"))
-            elif scenario == "receipt":
-                send(stop)
-
         with (
             patch.object(FrameIndex, "record", observe),
             patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]),
@@ -332,92 +160,12 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
                         signal,
                         screen,
                         instruction,
-                        getattr(screen, "tap", None),
-                        live=live,
-                        done=(lambda lines: bool(lines and final(lines[-1])))
-                        if scenario in ("skip", "unfinished") else None,
-                        budget=4 if scenario in ("pair", "drag", "rotation") else 1,
-                        verify=(lambda text: text == "green")
-                        if scenario == "answer_only"
-                        else None,
+                        screen.tap, 10, live=live, scroll=screen.scroll,
                     )
                 )
         return task.result()
 
-    @unittest.skipUnless(
-        os.getenv("DELEGATE_SMOKE") == "1", "optional relay regression"
-    )
-    async def test_smoke(self):
-        await self.mock(smoke=True)
-
-    @unittest.skipUnless(
-        os.getenv("DELEGATE_LIVE_MOCK") == "1", "explicit live synthetic session only"
-    )
-    async def test_live_mock(self):
-        from skydive.login import credential
-
-        if not credential():
-            self.fail("Skydive login required")
-        mock = await self.mock()
-
-        def green():
-            r, g, _ = mock.image.getpixel((272, 580))
-            return g > r
-
-        self.assertFalse(green())
-        initial = mock.obs
-        result = await run(
-            offer(),
-            mock,
-            "Move the cursor to the center of the orange circle and left click once. "
-            "Wait for the screen to change. Report only the new color in English using text1.",
-            mock.tap,
-            verify=lambda text: green() and text.lower().strip(" .") == "green",
-        )
-        self.assertEqual(result["actions"], 1)
-        self.assertTrue(initial != mock.obs and green())
-        self.assertEqual(result["status"], "verified")
-
-    async def test_tap(self):
-        mock = await self.mock()
-        result = await self.exchange(mock, "tap")
-        self.assertEqual(result, dict(status="reported", report="green", actions=1))
-
-    async def test_realtime_tap(self):
-        mock = await self.mock()
-        mock.calls = Counter()
-        mock.feedback = Feedback()
-        result = await self.exchange(mock, "tap", live=LiveFrames(mock))
-        self.assertTrue(any("sent" in item for item in mock.feedback.frames.values()))
-        self.assertEqual(len(mock.feedback.actions), 1)
-        self.assertEqual(result, dict(status="reported", report="green", actions=1))
-        self.assertGreaterEqual(mock.calls["background"], 1)
-        self.assertGreaterEqual(mock.calls["settle_samples"], 1)
-
-    async def test_direct_peer(self):
-        for case in ("pair", "drag"):
-            mock = await self.mock()
-            mock.calls = Counter()
-            mock.feedback = Feedback()
-            live = LiveFrames(mock)
-            live.direct = True
-            calls = []
-
-            async def record(*coords):
-                calls.append(coords)
-                await mock.tap(*coords[:2])
-
-            mock.drag = mock.double_tap = record
-            result = await self.exchange(mock, case, live=live)
-            self.assertEqual(result["actions"], 2 if case == "pair" else 1)
-            self.assertEqual(len(calls), 1)
-            self.assertEqual(len(calls[0]), 2 if case == "pair" else 4)
-            if case == "drag":
-                self.assertLess(calls[0][2], calls[0][0])
-                self.assertLess(calls[0][3], calls[0][1])
-
     async def test_fractional_peer(self):
-        from phone import Phone
         from unittest.mock import AsyncMock
 
         phone = Phone()
@@ -430,7 +178,6 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
         phone.tap.assert_awaited_once_with(25.625, 25.625)
 
     async def test_rotation(self):
-        from phone import Phone
         from unittest.mock import AsyncMock, call
 
         phone = Phone()
@@ -441,17 +188,12 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
         await self.exchange(phone, "rotation", live=phone.continuous)
         self.assertEqual(phone.tap.await_args_list, [call(500, 500), call(500, 500)])
 
-    async def test_verified_without_stop(self):
-        result = await self.exchange(Card(), "answer_only")
-        self.assertEqual(result["status"], "verified")
-
     async def test_skip_is_sent_to_peer_without_replaying(self):
-        from phone import Phone
         from unittest.mock import AsyncMock
         import time
 
         phone = Phone()
-        phone.image = Card().image
+        phone.image = Image.new("RGB", (540,960), "white")
         phone.display.ready.set()
         phone.tap = AsyncMock(return_value="stream_changed")
 
@@ -470,7 +212,7 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock
 
         phone = Phone()
-        phone.image = Card().image
+        phone.image = Image.new("RGB", (540,960), "white")
         phone.display.ready.set()
         phone.display.publish(1, 51, 51, phone.image)
         phone.tap = AsyncMock(return_value=51.125)
@@ -483,10 +225,9 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private", json.dumps(rows))
 
     async def test_command_timing(self):
-        from phone import Phone
 
         phone = Phone()
-        phone.image = Card().image
+        phone.image = Image.new("RGB", (540,960), "white")
         phone.started = asyncio.Event()
         phone.display.ready.set()
         phone.display.publish(1, 51, 51, phone.image)
@@ -508,26 +249,6 @@ class TestWorker(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[-2]["capture_ms"], 0)
         self.assertLess(rows[-2]["ready_ms"], rows[2]["ack_ms"])
         self.assertEqual(rows[-1]["kind"], "stop")
-
-    async def test_report_survives_missing_frame_over_webrtc(self):
-        result = await self.exchange(Card(), "expired_report")
-        self.assertEqual(result["status"], "reported")
-        self.assertEqual(result["report"], "FINAL: " + "item " * 1100 + "end")
-        self.assertEqual(result["actions"], 0)
-
-    async def test_unfinished_report(self):
-        result = await self.exchange(Card(), "unfinished")
-        self.assertEqual(result["status"], "incomplete")
-
-    async def test_incomplete(self):
-        for case in ("receipt", "stale", "wrong_channel", "hangup", "confirm"):
-            with self.subTest(case=case):
-                result = await self.exchange(Card(), case)
-                self.assertEqual(
-                    result["status"],
-                    "confirmation_required" if case == "confirm" else "incomplete",
-                )
-                self.assertEqual(result["actions"], 0)
 
     def test_tools(self):
         self.assertIn("ink", offer()._session["computer"]["drawing"]["supported"])

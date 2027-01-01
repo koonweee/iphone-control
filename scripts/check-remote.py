@@ -9,7 +9,7 @@ assert meta['resource'] == 'https://relay.invalid/mcp'
 assert meta['authorization_servers'] == ['https://issuer.invalid/']
 assert meta['scopes_supported'] == ['iphone:control']
 try:
-    urllib.request.urlopen(urllib.request.Request(url+'/mcp', data=b'{}',headers={'Host':'relay.invalid'}))
+    urllib.request.urlopen(urllib.request.Request(url+'/mcp', data=b'{}',headers={'Host':'127.0.0.1'}))
     raise AssertionError('Unprotected')
 except urllib.error.HTTPError as e:
     assert e.code == 401

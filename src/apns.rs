@@ -38,7 +38,14 @@ impl Apns {
                 "Invalid Apple Team ID or APNs key ID"
             );
         }
-        crate::device::validate_bundle(&topic)?;
+        ensure!(
+            topic.contains('.')
+                && topic.len() <= 255
+                && topic.split('.').all(|p| !p.is_empty()
+                    && p.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))),
+            "Invalid APNs topic"
+        );
         let host = match environment {
             "sandbox" => "api.sandbox.push.apple.com",
             "production" => "api.push.apple.com",

@@ -16,12 +16,6 @@ pid_t ForegroundPID(void) {
     } @catch (NSException *exception) { return 0; }
 }
 
-pid_t BundlePID(NSString *identifier) {
-    @try {
-        return [[[XCUIApplication alloc] initWithBundleIdentifier:identifier] processID];
-    } @catch (NSException *exception) { return 0; }
-}
-
 // The system's synthesis path avoids an element lookup and XCTest's idle wait.
 @interface XCPointerEventPath : NSObject
 - (instancetype)initForTextInput;
@@ -38,19 +32,6 @@ pid_t BundlePID(NSString *identifier) {
 - (BOOL)synthesizeWithError:(NSError **)error;
 @end
 
-BOOL SendTap(double x, double y) {
-    @try {
-        XCPointerEventPath *path = [[NSClassFromString(@"XCPointerEventPath") alloc]
-            initForTouchAtPoint:CGPointMake(x, y) offset:0];
-        [path pressDownAtOffset:0];
-        [path liftUpAtOffset:0.05];
-        XCSynthesizedEventRecord *record =
-            [[NSClassFromString(@"XCSynthesizedEventRecord") alloc] initWithName:@"Tap"];
-        [record addPointerEventPath:path];
-        return [record synthesizeWithError:NULL];
-    } @catch (NSException *exception) { return NO; }
-}
-
 #import <objc/runtime.h>
 
 // Inside this test process only. Take the next frame even on animated screens.
@@ -66,7 +47,6 @@ void SkipAnimationWaits(void) {
     }
 }
 
-#if TARGET_OS_SIMULATOR || ATTENDED_PROFILE
 @interface NSObject (LabEventSynthesizer)
 - (id)eventSynthesizer;
 - (void)synthesizeEvent:(XCSynthesizedEventRecord *)record completion:(void (^)(BOOL, NSError *))completion;
@@ -149,45 +129,26 @@ BOOL SendLabStroke(NSArray<NSArray<NSNumber *> *> *points, double lift) {
 }
 
 // A single timed contact. Slow the last samples and hold briefly to avoid a fling.
-BOOL SendLabDrag(double x, double y, double endX, double endY, int milliseconds, BOOL asynchronous, BOOL spaced) {
+BOOL SendLabDrag(double x, double y, double endX, double endY) {
     @try {
-        const double scale = milliseconds / 380.0;
+
         XCPointerEventPath *path = [[NSClassFromString(@"XCPointerEventPath") alloc]
             initForTouchAtPoint:CGPointMake(x, y) offset:0];
         [path pressDownAtOffset:0];
-        // Preserve move spacing and a pause before lift on shorter paths.
-        int steps = spaced ? (milliseconds == 250 ? 6 : milliseconds == 180 ? 3 : milliseconds == 120 ? 2 : 12) : 12;
+        const int steps = 12;
         for (int i = 1; i <= steps; ++i) {
             double t = (double)i / steps, fraction = t * (2 - t);
             CGPoint point = CGPointMake(x + (endX - x) * fraction, y + (endY - y) * fraction);
-            double offset = spaced ? 0.02 + 0.02 * i : (0.02 + 0.24 * t) * scale;
+            double offset = 0.02 + 0.24 * t;
             [path moveToPoint:point atOffset:offset];
         }
-        [path liftUpAtOffset:0.38 * scale];
+        [path liftUpAtOffset:0.38];
         XCSynthesizedEventRecord *record =
             [[NSClassFromString(@"XCSynthesizedEventRecord") alloc] initWithName:@"Lab drag"];
         [record addPointerEventPath:path];
-        return asynchronous ? AwaitLabEvent(record, 0) : [record synthesizeWithError:NULL];
+        return [record synthesizeWithError:NULL];
     } @catch (NSException *exception) { NSLog(@"LabDrag %@", exception.name); return NO; }
 }
-#endif
-
-#if TARGET_OS_SIMULATOR
-BOOL LabMoving(const uint8_t *a, const uint8_t *b, size_t count) {
-    int changed = 0;
-    for (size_t i = 0; i + 3 < count; i += 4) {
-        if (abs(a[i] - b[i]) >= 16 || abs(a[i+1] - b[i+1]) >= 16 ||
-            abs(a[i+2] - b[i+2]) >= 16) {
-            if (++changed >= 8) return YES;
-        }
-    }
-    return NO;
-}
-#endif
-
-#if ATTENDED_PROFILE
-// XCTest test-manager JPEG path used by WebDriverAgent's MJPEG service.
-// Only in development runners. Fail closed if the installed XCTest differs.
 @interface NSObject (LabImageRequest)
 + (id)sharedSession;
 - (id)daemonProxy;
@@ -257,8 +218,6 @@ NSData *LabScreenshotJPEG(void) {
         return result;
     } @catch (NSException *e) { return nil; }
 }
-#endif
-
 #import <notify.h>
 // No cached unlock decision. A failed query cannot authorize a frame or input.
 BOOL ScreenUnlocked(void) {

@@ -9,12 +9,11 @@ from pathlib import Path
 import jsonschema
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--skydive', action='store_true')
 parser.add_argument('--url')
 parser.add_argument('--issuer', default='https://auth.example.invalid/')
 parser.add_argument('--client-id', help='Dedicated ChatGPT OAuth public client ID only')
 args = parser.parse_args()
-slug = 'iphone-skydive' if args.skydive else 'iphone-control'
+slug = 'iphone-skydive'
 if not args.url:
     args.url = f'https://{slug}.example.invalid/mcp'
 if args.client_id is not None and not re.fullmatch('[A-Za-z0-9_-]{1,64}', args.client_id):
@@ -22,7 +21,7 @@ if args.client_id is not None and not re.fullmatch('[A-Za-z0-9_-]{1,64}', args.c
 for url, suffix in [(args.url, '/mcp'), (args.issuer, '/')]:
     if not re.fullmatch(r'https://[a-z0-9.-]+' + suffix, url):
         parser.error('Expected a canonical HTTPS URL')
-root = Path('plugin-skydive' if args.skydive else 'plugin')
+root = Path('plugin')
 out = Path('dist')
 out.mkdir(exist_ok=True)
 skill = f'skills/{slug}/SKILL.md'
@@ -55,14 +54,14 @@ def package(label):
 
 
 package('portable')
-market = out / ('marketplace-skydive' if args.skydive else 'marketplace')
+market = out / 'marketplace'
 for name, data in files.items():
     dest = market / 'plugins' / slug / name
     dest.parent.mkdir(parents=True,exist_ok=True)
     dest.write_bytes(data)
 listing = market / '.agents/plugins/marketplace.json'
 listing.parent.mkdir(parents=True,exist_ok=True)
-listing.write_text(json.dumps(dict(name='iphone-skydive' if args.skydive else 'phone-lab',plugins=[dict(name=slug,
+listing.write_text(json.dumps(dict(name='iphone-skydive',plugins=[dict(name=slug,
     source=dict(source='local',path='./plugins/'+slug),
     policy=dict(installation='AVAILABLE',authentication='ON_INSTALL'),category='Productivity')]),indent=2))
 config=json.loads(files['mcp.json'])

@@ -32,23 +32,11 @@ private func stamp(_ stage: String) {
   var sequence = 0
   var revision = 0
 
-  #if NATIVE_CAPTURE
-  private var capture: NativeDisplay?
-  @objc func openCapture(_ note:Notification) {
-    guard running, connected, !ending, !cancelled, capture == nil,
-          let token = note.object as? String else { return }
-    capture = NativeDisplay()
-    capture?.start(token)
-  }
-  #endif
 
   func listen() {
     stamp("wake")
     UNUserNotificationCenter.current().delegate = self
     let center = NotificationCenter.default
-    #if NATIVE_CAPTURE
-    center.addObserver(self, selector:#selector(openCapture(_:)), name:.init("NativeCapture"), object:nil)
-    #endif
     center.addObserver(self, selector: #selector(didConnect), name: .init("ControlRelayConnected"), object: nil)
     center.addObserver(
       self, selector: #selector(stop), name: .init("LocalControlStop"), object: nil)
@@ -90,9 +78,6 @@ private func stamp(_ stage: String) {
     guard !connected, !ending, approval == nil, let key = stored,
       let tap = Approval(info, key: key, now: Int(Date().timeIntervalSince1970)),
       UserDefaults.standard.string(forKey: "consumed") != tap.nonce else { return }
-    #if ATTENDED_PROFILE
-    try? String(received).write(to: URL.libraryDirectory.appending(path: "approval-uptime"), atomically: true, encoding: .utf8)
-    #endif
     pending = tap
     if running { revoke() } else { activate() }
   }
@@ -115,16 +100,13 @@ private func stamp(_ stage: String) {
         return
       }
       display = hints
-      #if OUTBOUND
-      if hints.outbound {
-        var endpoint = URLComponents(url: tap.callback, resolvingAgainstBaseURL: false)!
-        endpoint.scheme = "wss"
-        endpoint.path = "/control-ws"
-        setenv("CONTROL_WS", endpoint.url!.absoluteString, 1)
-      }
-      #endif
+      guard var endpoint = URLComponents(url: tap.callback, resolvingAgainstBaseURL: false) else { revoke(); return }
+      endpoint.scheme = "wss"
+      endpoint.path = "/control-ws"
+      guard let url = endpoint.url else { revoke(); return }
+      setenv("CONTROL_WS", url.absoluteString, 1)
       setenv("CONTROL_SESSION_KEY", tap.sessionKey, 1)
-      startManual()
+      startApproved(tap)
     }
   }
 
@@ -155,37 +137,18 @@ private func stamp(_ stage: String) {
     }
     #endif
     activate()
-    #if ATTENDED_PROFILE
-    // One explicitly staged wired development launch. No UI automation of permission dialogs.
-    guard !running, !loaded else { return }
-    if CommandLine.arguments.contains("--attended-usb") {
-      let path = URL.libraryDirectory.appendingPathComponent("usb-session")
-      guard let stamp = try? String(contentsOf:path,encoding:.utf8),
-        let expiry = Double(stamp), (0...30).contains(expiry-Date().timeIntervalSince1970),
-        (try? FileManager.default.removeItem(at:path)) != nil else { return }
-      startManual()
-      return
-    }
-    guard CommandLine.arguments.contains("--attended-fps"),
-      let data = try? Data(contentsOf: URL.libraryDirectory.appendingPathComponent("profile-session")),
-      let marker = try? JSONSerialization.jsonObject(with: data) as? [String:Any],
-      marker["fps"] as? Bool == true, marker["captureKey"] == nil,
-      let expiry = marker["expires"] as? Double,
-      (1...120).contains(expiry - Date().timeIntervalSince1970) else { return }
-    startManual()
-    #endif
   }
 
   @objc func didConnect() {
     if running && !cancelled { connected = true }
   }
 
-  func startManual() {
+  private func startApproved(_ tap: Approval) {
     guard !running, !cancelled, !ending else { return }
-    // Local standard presentation. The listener also works without Live Activities.
+    // Local standard presentation. Approval works without a Live Activity.
     let now = Int(Date().timeIntervalSince1970)
-    let attr = ControlAttributes(request: approval?.nonce ?? UUID().uuidString, deadline: now + (approval == nil ? 45 : 15))
-    let initial = ControlAttributes.ContentState(phase: "connecting", started: now, label: nil, agent: approval?.displayName, accent: display.accent)
+    let attr = ControlAttributes(request: tap.nonce, deadline: now + 15)
+    let initial = ControlAttributes.ContentState(phase: "connecting", started: now, label: nil, agent: tap.displayName, accent: display.accent)
     let item = try? Session.request(
       attributes: attr, content: .init(state: initial, staleDate: Date(timeIntervalSince1970: Double(attr.deadline))),
       pushType: nil)
@@ -202,7 +165,7 @@ private func stamp(_ stage: String) {
     agent = item?.content.state.agent
     accent = item?.content.state.accent
     if let item {
-      // XCTest can block the main thread before it creates the listener.
+      // XCTest can block the main thread before it connects.
       // End the activity independently if no authenticated relay request arrives.
       let timeout = max(0, Double(item.attributes.deadline) - Date().timeIntervalSince1970)
       let activityID = item.id
@@ -261,10 +224,6 @@ private func stamp(_ stage: String) {
     signalled = false
     unsetenv("CONTROL_SESSION_KEY")
     unsetenv("CONTROL_WS")
-    #if NATIVE_CAPTURE
-    capture?.stop()
-    capture = nil
-    #endif
     watchdog?.cancel()
     watchdog = nil
     defer {
@@ -325,9 +284,6 @@ private func stamp(_ stage: String) {
         unsetenv("CONTROL_STOP_PENDING")
       }
     }
-    #if NATIVE_CAPTURE
-    capture?.stop()
-    #endif
     setenv("CONTROL_REVOKED", "1", 1)
   }
   @objc func stop(_ note: Notification) {
@@ -414,11 +370,6 @@ private func stamp(_ stage: String) {
         }.tint(.red).disabled(session.cancelled)
       } else {
         PairPanel(enrollment: enrollment) { session.accept($0, received:ProcessInfo.processInfo.systemUptime) }
-        if FileManager.default.fileExists(atPath: URL.libraryDirectory.appendingPathComponent("tail-ip").path) {
-        Button { session.startManual() } label: {
-          Label("Start Control", systemImage: "play.fill").frame(maxWidth: .infinity)
-        }.tint(.teal).disabled(session.approval != nil)
-        }
       }
       Text(session.running ? "Stop to disconnect this session." :
         "Only approve requests you initiated.")

@@ -1,5 +1,7 @@
-# Contributing
+# iPhone Control
 
-Read the [design principles](docs/principles.md) and [security notes](SECURITY.md). Start with [offline checks](docs/setup.md#offline-checks). Keep the runner, worker and relay compatible. Keep manual and delegated tools separate.
+Read [design principles](docs/principles.md), [security](SECURITY.md) and [setup](docs/setup.md). Keep the relay, worker and iPhone runner in sync. Replace superseded protocols and tests in the same change. Keep the public tool surface to request, wait and cancel.
 
-Get owner approval before physical tests, deployment or plugin publication.
+The calling agent sets the objective and verifies the final evidence. Skydive chooses navigation, timing and recovery. Keep app-specific hints and scoring in fixtures. Preserve owner approval, Stop, lock protection, secure typing, assistance and confirmed release. Never replay uncertain input.
+
+Use [Phone Lab](tests/phone/README.md) for benchmarks. Get owner authorization for physical sessions and deployment. Keep test credentials, traces and device artifacts out of Git.

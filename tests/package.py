@@ -21,10 +21,10 @@ with tempfile.TemporaryDirectory() as tmp:
         return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in (work/'dist').glob('*.zip')}
     assert build() == build()
     for variant in ['portable', 'chatgpt']:
-        with zipfile.ZipFile(work / 'dist' / f'iphone-control-{variant}.zip') as z:
+        with zipfile.ZipFile(work / 'dist' / f'iphone-skydive-{variant}.zip') as z:
             assert z.testzip() is None
-            assert set(z.namelist()) == {'plugin.json', 'mcp.json', 'skills/iphone-control/SKILL.md', 'assets/icon.svg'}
-            server = json.loads(z.read('mcp.json'))['mcpServers']['iphone-control']
+            assert set(z.namelist()) == {'plugin.json', 'mcp.json', 'skills/iphone-skydive/SKILL.md', 'assets/icon.svg'}
+            server = json.loads(z.read('mcp.json'))['mcpServers']['iphone-skydive']
             if variant == 'portable':
                 assert 'extensions' not in server
                 continue

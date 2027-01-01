@@ -17,14 +17,13 @@ from skydive.command_stream import CommandStream
 from skydive.login import credential as credential
 
 
-def offer(context="", *, low=False):
+def offer(context=""):
     signal = signaler(
         context=context + "\nUse FINAL: for your report to the caller. Only type into apps as part of the delegated task."
     )
     # openai-skydive 0.1.2 advertises no drawing tools by default.
     signal._session["computer"]["drawing"]["supported"] = ["ink", "annotations.clear"]
-    if low:
-        signal._session["computer"]["reasoning_effort"] = "low"
+    signal._session["computer"]["reasoning_effort"] = "low"
     return signal
 
 
@@ -219,13 +218,11 @@ class TypedSession(SkydiveSession):
         self.rtc_events = []
         self.rtc_cause = None
         self.bindings = {}
-        self.direct = False
         self.pairs = {}
         self.lines = []
         self.last_ink = None
         self.end = None
         self.blocked = False
-        self.can_assist = False
         self.help = None
 
     def trace_rtc(self, event, error=None):
@@ -342,10 +339,9 @@ class TypedSession(SkydiveSession):
             for update in batch.updates:
                 if update.op == Operation.READY:
                     self.timing.ready(self, update)
-        if self.direct:
-            pair = explicit_pair(batch.updates)
-            if pair:
-                self.pairs[pair[0]] = pair[1]
+        pair = explicit_pair(batch.updates)
+        if pair:
+            self.pairs[pair[0]] = pair[1]
         # Stop cancels queued actions in the SDK. Preserve a valid accompanying
         # report for handback, but never treat an earlier queued move as FINAL.
         terminal = any(u.op == Operation.READY and u.command and
@@ -360,8 +356,7 @@ class TypedSession(SkydiveSession):
                 self.end = kind
                 break
             if kind == "computer.confirm":
-                if self.can_assist:
-                    self.help = ""
+                self.help = ""
                 self.blocked = True
                 self._begin_shutdown()
                 return
@@ -371,7 +366,7 @@ class TypedSession(SkydiveSession):
             if not isinstance(text, str) or not text.strip():
                 continue
             text = text.strip()
-            help_request = self.can_assist and text.upper().startswith("HELP:")
+            help_request = text.upper().startswith("HELP:")
             if not (terminal or help_request):
                 continue
             try:
@@ -459,7 +454,7 @@ class Contact:
         return await dispatch(refs, screen.stroke, path, lift)
 
 
-async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finished=reported):
+async def run(signal, screen, instruction, tap, timeout, *, scroll, live):
     session = getattr(live, "session_type", TypedSession)(
         signal,
         stream(lambda: session, live),
@@ -467,10 +462,8 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
         fps=getattr(live, "fps", 8),
     )
 
-    session.can_assist = getattr(screen, "can_assist", False)
     session.live = live
     live.session = session  # Include failures during WebRTC negotiation, before track().
-    session.direct = getattr(live, "direct", False)
     dispatch = live.apply
 
     def acknowledge(key, ok=False, stale=False):
@@ -557,11 +550,11 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
                     ok = update.command.get("tool") == "text1" and bool(content)
                     if ok:
                         session.record_line(update, content)
-                elif kind == "computer.hold" and str(value).lower() in COMMAND_KEYS and hasattr(screen, "press"):
+                elif kind == "computer.hold" and str(value).lower() in COMMAND_KEYS:
                     cursor = None
                     modifier = update.command_id
                     continue
-                elif shortcut and hasattr(screen, "press"):
+                elif shortcut:
                     cursor = None
                     refs = (update.capture_ms,) if visual else ()
                     ok = await dispatch(refs, screen.press, shortcut)
@@ -570,7 +563,6 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
                 elif (
                     kind == "computer.text"
                     and frame
-                    and hasattr(screen, "type_text")
                     and isinstance(value, str)
                     and 0 < len(value.encode()) <= 4096
                     and all(c == "\n" or ord(c) >= 32 and not 127 <= ord(c) <= 159 for c in value)
@@ -602,15 +594,14 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
                             continue
                         ok = True
                 elif (
-                    session.direct
-                    and kind == "computer.drag"
+                    kind == "computer.drag"
                     and value == "left"
                     and cursor
                     and not dragging
                 ):
                     dragging = Contact(cursor, update)
                     continue
-                elif session.direct and kind == "computer.release":
+                elif kind == "computer.release":
                     if dragging:
                         if (value in (None, "left") and cursor
                                 and all(k in session._pending_results for k in dragging.keys)):
@@ -669,7 +660,7 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
                 if pair_id:
                     acknowledge(pair_id, ok, stale)
                 acknowledge(update.command_id, ok, stale)
-                if finished(session.lines):
+                if reported(session.lines):
                     break
     if session.help is not None:
         return {"status": "assistance", "help": session.help}

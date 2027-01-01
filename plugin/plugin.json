@@ -1,19 +1,24 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "iphone-control",
-  "version": "2.0.0",
-  "description": "Operate the owner's iPhone on request, recover frozen apps and hand back the requested screen.",
+  "name": "iphone-skydive",
+  "version": "3.7.0",
+  "description": "Control your iPhone across apps with Skydive and return a report and the final screen.",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "iPhone Control",
-        "shortDescription": "Navigate an iPhone with the owner present",
+        "shortDescription": "Delegate an attended task on your iPhone",
         "category": "Productivity",
-        "capabilities": ["Read", "Write"],
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
         "brandColor": "#16605F",
         "composerIcon": "./assets/icon.svg",
         "logo": "./assets/icon.svg",
-        "defaultPrompt": ["Read the current screen on my iPhone and leave it open."]
+        "defaultPrompt": [
+          "Read the current screen on my iPhone."
+        ]
       }
     }
   }

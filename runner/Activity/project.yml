@@ -1,7 +1,7 @@
 name: ControlActivity
 settings:
   SUPPORTED_PLATFORMS: iphoneos
-  IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+  IPHONEOS_DEPLOYMENT_TARGET: "27.0"
   SWIFT_VERSION: "5.0"
   TARGETED_DEVICE_FAMILY: "1"
   GENERATE_INFOPLIST_FILE: YES
@@ -11,6 +11,10 @@ targets:
   Runner:
     type: application
     platform: iOS
+    info:
+      path: Runner.plist
+      properties:
+        NSUserActivityTypes: [INSendMessageIntent]
     sources: [Host.swift, Pairing.swift, AgentRing.swift, Approval.swift, Shared.swift, Assets.xcassets]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.example.iphonecontrol.xctrunner

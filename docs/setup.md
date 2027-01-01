@@ -10,7 +10,7 @@ Use a trusted relay. It holds your ChatGPT refresh grant and can see your screen
 
 ## Start the relay
 
-Build the image from the repository root. The example uses [Compose](../compose.mac.yaml) on a host with Docker and a non-root user. The Mac launch agent is optional.
+Build the image from the repository root. The example uses [Compose](../compose.yaml) on a host with Docker and a non-root user. The Mac launch agent is optional.
 
 1. Configure Auth0 with your HTTPS MCP resource, scope `iphone:control` and one owner. Export `AUTH0_ISSUER` (including the trailing slash), `MCP_URL` (ending in `/mcp`) and `OWNER_HASH` (SHA-256 hex of the exact OAuth subject without a newline).
 2. Point an HTTPS reverse proxy at loopback port 18775. Expose only `/mcp`, `/control-event`, `/control-ws` and OAuth resource discovery. Support WebSocket upgrades, forward the loopback Host header and disable body logging and caching.
@@ -22,10 +22,10 @@ export CONTROL_APP="$PWD" CONTROL_DATA="$PWD/.local"
 export RELAY_UID="$(id -u)" RELAY_GID="$(id -g)"
 export RELAY_PROJECT=iphone-skydive RELAY_IMAGE=iphone-skydive:local
 mkdir -p "$CONTROL_DATA/credentials"
-docker build -f Dockerfile.outbound -t "$RELAY_IMAGE" .
-docker compose -f compose.mac.yaml run --rm --entrypoint python relay delegate/oauth_login.py /credentials --device
-docker compose -f compose.mac.yaml run --rm --entrypoint python relay delegate/onboard.py init
-docker compose -f compose.mac.yaml up -d --wait
+docker build -t "$RELAY_IMAGE" .
+docker compose -f compose.yaml run --rm --entrypoint python relay delegate/oauth_login.py /credentials --device
+docker compose -f compose.yaml run --rm --entrypoint python relay delegate/onboard.py init
+docker compose -f compose.yaml up -d --wait
 ```
 
 Complete [device sign-in](https://developers.openai.com/codex/auth/) in a browser on any trusted device. Keep the code private. You may need to enable device-code login in ChatGPT. The unofficial Skydive client uses a dedicated grant. Do not copy a personal Codex credential cache. The worker renews access on demand. Run init once per fresh phone pairing.
@@ -51,16 +51,18 @@ RUNNER_APP=.refs/profile-runner/derived/Build/Products/Debug-iphoneos/Runner.app
 From the relay host, in a private interactive terminal, run
 
 ```sh
-docker compose -f compose.mac.yaml exec relay python delegate/onboard.py pair
+docker compose -f compose.yaml exec relay python delegate/onboard.py pair
 ```
 
 In iPhone Control, tap **Scan pairing code**, scan the QR, verify the host, tap **Pair** and allow notifications. The QR is single-use and expires in five minutes. The phone sends its APNs token directly to the relay. Do not share or record the QR. To replace a paired phone, stop the relay, retire its runner-device, paired, invite.json and push.json files in the credentials directory, run init again and restart before pairing. Keep skydive.json private.
 
 ## Connect your agent
 
-Configure [the plugin](../plugin-skydive/) with the MCP URL and OAuth client. Try a Calculator task. Tap the notification or open iPhone Control, tap **Check for requests** and approve the pending request. Use Stop to end control. Skydive finds apps visually using Spotlight. No installed-app list is required.
+Configure [the plugin](../plugin/) with the MCP URL and OAuth client. Try a Calculator task. Tap the notification or open iPhone Control, tap **Check for requests** and approve the pending request. Use Stop to end control. Skydive finds apps visually using Spotlight. No installed-app list is required.
 
 ## Offline checks
+
+Install the test dependencies in a Python 3.12 virtual environment with `python -m pip install -r delegate/requirements.txt`. The WebRTC tests use local sockets.
 
 ```sh
 cargo test --locked
