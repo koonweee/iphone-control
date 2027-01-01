@@ -139,6 +139,28 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r[1] for r in self.live.results],
                          ["succeeded", "succeeded", "succeeded"])
 
+    async def test_shortcuts_and_replacement(self):
+        def press(key):
+            return dict(type="computer.press", key=key)
+        result = await self.execute([press("Cmd+Space"), press("cmd+a"),
+                                     dict(type="computer.text", text="Phone Lab"),
+                                     press("cmd+tab"), press("Return"), finish])
+        self.assertEqual(result["actions"], 3)
+        self.assertEqual([c.args[0] for c in self.p.step.await_args_list],
+                         [dict(type="spotlight"), dict(type="select_all"),
+                          dict(type="type", text="Phone Lab")])
+
+    async def test_only_spotlight_can_run_without_field_context(self):
+        task = asyncio.create_task(self.execute())
+        await self.live.started.wait()
+        session = self.live.session
+        for _ in range(65):
+            session.frames.record(VideoFrame(4, 4), 0)
+        session.feed(dict(type="computer.press", key="cmd+a"))
+        session.feed(dict(type="computer.press", key="cmd+space"), finish, unstamped=True)
+        self.assertEqual((await task)["actions"], 1)
+        self.p.step.assert_awaited_once_with(dict(type="spotlight"))
+
     async def test_unstamped_help_interrupts(self):
         task = asyncio.create_task(self.execute([sleep(60000), move(1, 1), click]))
         await self.live.started.wait()

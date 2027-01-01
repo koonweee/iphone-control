@@ -144,13 +144,16 @@ class CommandTiming:
             del self.rows[next(iter(self.rows))]
 
 
+PRESS = {"home": "home", "cmd+space": "spotlight", "cmd+a": "select_all"}
+
+
 def nonvisual(update):
     cmd = update.command or {}
     kind = cmd.get("type")
     if kind in ("computer.sleep", "computer.confirm"):
         return True
     if kind == "computer.press":
-        return str(cmd.get("key")).lower() == "home"
+        return str(cmd.get("key")).lower() in ("home", "cmd+space")
     if kind == "computer.ink" and cmd.get("tool") == "text1":
         text = cmd.get("text")
         if isinstance(text, str):
@@ -531,11 +534,12 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
                         session.record_line(update, content)
                 elif (
                     kind == "computer.press"
-                    and str(value).lower() == "home"
-                    and hasattr(screen, "home")
+                    and (key := PRESS.get(str(value).lower()))
+                    and hasattr(screen, "press")
                 ):
                     cursor = None
-                    ok = await dispatch((), screen.home)
+                    refs = (update.capture_ms,) if visual else ()
+                    ok = await dispatch(refs, screen.press, key)
                     stale = not ok
                     count += int(ok)
                 elif (

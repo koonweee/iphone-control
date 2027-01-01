@@ -6,6 +6,7 @@ void SkipAnimationWaits(void);
 
 #if TARGET_OS_SIMULATOR || ATTENDED_PROFILE
 BOOL LabMoving(const uint8_t * _Nonnull a, const uint8_t * _Nonnull b, size_t count);
+BOOL SendCommandKey(NSString * _Nonnull key);
 BOOL SendControlText(NSString * _Nonnull text);
 BOOL SendLabTaps(double x, double y, int count);
 BOOL SendLabStroke(NSArray<NSArray<NSNumber *> *> * _Nonnull points, double lift);

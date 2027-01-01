@@ -148,9 +148,13 @@
         guard p != q else { return ["outcome":"rejected","reason":"unsupported_target"] }
         guard SendLabDrag(p.x,p.y,q.x,q.y,380,false,false) else { throw Failure.invalid }
       case "home": XCUIDevice.shared.press(.home)
-      case "type":
+      case "spotlight":
+        guard SendCommandKey(" ") else {throw Failure.invalid}
+      case "select_all", "type":
         func reject(_ reason:String) -> Object { ["outcome":"rejected","reason":reason] }
-        guard let text = action["text"] as? String, !text.isEmpty, text.utf8.count <= 4096,
+        let selecting = op == "select_all"
+        let text = action["text"] as? String ?? ""
+        guard selecting || !text.isEmpty, text.utf8.count <= 4096,
               text.unicodeScalars.allSatisfy({$0 == "\n" || !CharacterSet.controlCharacters.contains($0)})
         else { return reject("unsupported_target") }
         let pid = ForegroundPID()
@@ -177,7 +181,7 @@
         if multiline && !focused {return reject("unsupported_target")}
         guard ForegroundPID() == pid, unlocked, mapping == orientation,
           getenv("CONTROL_REVOKED") == nil, streamID == id else { throw Failure.changed }
-        guard SendControlText(text) else {throw Failure.invalid}
+        guard (selecting ? SendCommandKey("a") : SendControlText(text)) else {throw Failure.invalid}
       default: throw Failure.invalid
       }
       return ["outcome":"executed","input_start":begin,"guard_us":Int((begin-started)*1e6),

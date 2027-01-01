@@ -26,5 +26,5 @@ build() (
   xcodebuild -jobs 2 -project "$2.xcodeproj" -scheme "$3" -configuration Debug -destination generic/platform=iOS -derivedDataPath derived DEVELOPMENT_TEAM="$team" ATTENDED_PROFILE=YES SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG ATTENDED_PROFILE NATIVE_CAPTURE OUTBOUND" CURRENT_PROJECT_VERSION="$4" build >build.log 2>&1 || { grep -E 'error:|undefined symbol' build.log | head -10; exit 1; }
   codesign --verify --deep --strict "derived/Build/Products/Debug-iphoneos/$3.app"
 )
-build runner ControlActivity Runner 52
+build runner ControlActivity Runner 53
 if [[ "${1:-}" != --runner-only ]]; then build lab PhoneLab PhoneLab 1.3.1; fi

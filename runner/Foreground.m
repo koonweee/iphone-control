@@ -25,6 +25,7 @@ pid_t BundlePID(NSString *identifier) {
 // The system's synthesis path avoids an element lookup and XCTest's idle wait.
 @interface XCPointerEventPath : NSObject
 - (instancetype)initForTextInput;
+- (void)typeKey:(NSString *)key modifiers:(NSUInteger)mask atOffset:(double)t;
 - (void)typeText:(NSString *)text atOffset:(double)offset typingSpeed:(unsigned long long)speed shouldRedact:(BOOL)redact;
 - (instancetype)initForTouchAtPoint:(CGPoint)p offset:(NSTimeInterval)t;
 - (void)pressDownAtOffset:(NSTimeInterval)t;
@@ -87,6 +88,17 @@ static BOOL AwaitLabEvent(XCSynthesizedEventRecord *record, double duration) {
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
     }
     return success;
+}
+
+BOOL SendCommandKey(NSString *key) {
+    if (![key isEqualToString:@" "] && ![key isEqualToString:@"a"]) return NO;
+    @try {
+        XCPointerEventPath *path = [[NSClassFromString(@"XCPointerEventPath") alloc] initForTextInput];
+        [path typeKey:key modifiers:XCUIKeyModifierCommand atOffset:0];
+        XCSynthesizedEventRecord *record = [[NSClassFromString(@"XCSynthesizedEventRecord") alloc] initWithName:@"Key"];
+        [record addPointerEventPath:path];
+        return AwaitLabEvent(record, 0);
+    } @catch (NSException *error) { return NO; }
 }
 
 // Submit the whole string through the same bounded completion path as taps.
