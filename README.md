@@ -2,6 +2,8 @@
 
 Give any MCP-compatible agent, including a Codex thread or Dot, control of your iPhone using Skydive through your ChatGPT subscription.
 
+**Works over Wi-Fi or cellular.** After setup, Skydive sessions need no VPN, USB connection, or nearby Mac. Your self-hosted relay just needs to stay online.
+
 <p align="center">
   <img src="docs/assets/demo.avif" width="340" alt="Dot requests approval, Skydive checks a Phone Lab order, and Dot confirms the total."><br>
   <sub>Recorded on a real iPhone at 1× speed. The wait before approval was shortened. (MCP roundtrip latency)</sub>
