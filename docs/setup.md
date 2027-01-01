@@ -58,7 +58,7 @@ In iPhone Control, tap **Scan pairing code**, scan the QR, verify the host, tap 
 
 ## Connect your agent
 
-Configure [the plugin](../plugin-skydive/) with the MCP URL and OAuth client. Try a Calculator task. Tap the notification or open iPhone Control, tap **Check for requests** and approve the pending request. Use Stop to end control. If iOS returns no installed apps, Skydive uses visual navigation. No USB app export is required.
+Configure [the plugin](../plugin-skydive/) with the MCP URL and OAuth client. Try a Calculator task. Tap the notification or open iPhone Control, tap **Check for requests** and approve the pending request. Use Stop to end control. Skydive finds apps visually using Spotlight. No installed-app list is required.
 
 ## Offline checks
 

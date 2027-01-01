@@ -148,10 +148,6 @@
         guard p != q else { return ["outcome":"rejected","reason":"unsupported_target"] }
         guard SendLabDrag(p.x,p.y,q.x,q.y,380,false,false) else { throw Failure.invalid }
       case "home": XCUIDevice.shared.press(.home)
-      case "launch":
-        guard let app = action["app"] as? String, !app.isEmpty else { throw Failure.invalid }
-        target = app
-        XCUIApplication(bundleIdentifier:app).activate()
       case "type":
         func reject(_ reason:String) -> Object { ["outcome":"rejected","reason":reason] }
         guard let text = action["text"] as? String, !text.isEmpty, text.utf8.count <= 4096,

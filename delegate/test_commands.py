@@ -129,17 +129,15 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.p.step.assert_awaited_once_with(dict(type="tap", x=250, y=250))
 
     async def test_unstamped_control_messages(self):
-        self.p.shortcuts = {"2"}
         task = asyncio.create_task(self.execute())
         await self.live.started.wait()
         session = self.live.session
-        session.feed(sleep(5.5), ink("APP:9"), ink("APP:2"),
+        session.feed(sleep(5.5),
                      dict(type="computer.press", key="Home"), finish, unstamped=True)
-        self.assertEqual((await task)["actions"], 2)
-        self.assertEqual([c.args[0] for c in self.p.step.await_args_list],
-                         [dict(type="launch", app="2"), dict(type="home")])
+        self.assertEqual((await task)["actions"], 1)
+        self.assertEqual([c.args[0] for c in self.p.step.await_args_list], [dict(type="home")])
         self.assertEqual([r[1] for r in self.live.results],
-                         ["succeeded", "failed", "succeeded", "succeeded", "succeeded"])
+                         ["succeeded", "succeeded", "succeeded"])
 
     async def test_unstamped_help_interrupts(self):
         task = asyncio.create_task(self.execute([sleep(60000), move(1, 1), click]))

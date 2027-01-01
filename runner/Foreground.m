@@ -3,8 +3,6 @@
 
 // Private XCTest queries. Keep OS-dependent selectors out of the command loop.
 @interface NSObject (RunnerQueries)
-+ (id)defaultWorkspace;
-- (NSArray *)allInstalledApplications;
 - (id)accessibilityInterface;
 - (NSArray *)activeApplications;
 - (pid_t)processID;
@@ -295,27 +293,4 @@ NSArray *InputApplications(void) {
 BOOL KeyboardFocus(id node) {
     @try { return [[node valueForKey:@"hasKeyboardFocus"] boolValue]; }
     @catch (NSException *e) { return NO; }
-}
-
-// Best effort only. Some OS versions restrict LaunchServices enumeration.
-NSArray *InstalledApplications(void) {
-    NSMutableArray *rows = [NSMutableArray array];
-    @try {
-        id workspace = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-        NSArray *apps = [workspace allInstalledApplications];
-        for (id proxy in apps) {
-            @try {
-                NSString *identifier = [proxy valueForKey:@"applicationIdentifier"];
-                NSString *name = [proxy valueForKey:@"localizedName"];
-                NSString *kind = [proxy valueForKey:@"applicationType"];
-                if (![kind isEqual:@"User"] && ![kind isEqual:@"System"]) continue;
-                if (![identifier isKindOfClass:NSString.class] || !identifier.length ||
-                    ![name isKindOfClass:NSString.class] || !name.length) continue;
-                NSArray *tags = [proxy valueForKey:@"appTags"];
-                if ([tags containsObject:@"hidden"]) continue;
-                [rows addObject:@{@"name":name, @"bundle_id":identifier}];
-            } @catch (NSException *exception) { continue; }
-        }
-    } @catch (NSException *exception) { return @[]; }
-    return rows;
 }

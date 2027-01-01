@@ -160,14 +160,6 @@ async fn execute(
     let reader = &mut process.reader;
     let writer = &mut process.writer;
     let task = async {
-        let mut apps = phone
-            .dev
-            .inventory()
-            .await
-            .map(|i| i.apps)
-            .unwrap_or_default();
-        apps.sort_by(|a, b| a.name.cmp(&b.name).then(a.bundle_id.cmp(&b.bundle_id)));
-        let names: Vec<_> = apps.iter().map(|app| &app.name).collect();
         let mut handoffs = 0u32;
         let mut previous_help = String::new();
         'segment: loop {
@@ -182,7 +174,7 @@ async fn execute(
                 pump.spawn(link.video(listener, key.clone(), stream.to_string(), secret.clone()));
                 ("127.0.0.1".to_owned(), port, secret)
             };
-            let config = json!({"names":names,"instruction":goal.instruction,"ip":ip,"port":port,"key":secret,"previous_help":previous_help,"handoffs":handoffs,"used":stats.submitted - stats.rejected,"stream":stream});
+            let config = json!({"instruction":goal.instruction,"ip":ip,"port":port,"key":secret,"previous_help":previous_help,"handoffs":handoffs,"used":stats.submitted - stats.rejected,"stream":stream});
             writer.write_all(format!("{config}\n").as_bytes()).await?;
             loop {
                 let index = stats.submitted;
@@ -281,8 +273,7 @@ async fn execute(
                 }
                 stats.require_capacity()?;
                 stats.at("gesture", "gesture_invalid");
-                let mut input = value["action"].clone();
-                let launch = input["type"] == "launch";
+                let input = value["action"].clone();
                 if input["type"] == "stroke" {
                     let lift = input["lift_ms"].as_f64().context("Missing lift")?;
                     let points: Vec<[f64; 3]> = serde_json::from_value(input["points"].clone())?;
@@ -301,8 +292,7 @@ async fn execute(
                     ensure!(
                         matches!(
                             action,
-                            Action::Launch { .. }
-                                | Action::Home
+                            Action::Home
                                 | Action::Type { .. }
                                 | Action::Tap { mode: None, .. }
                                 | Action::DoubleTap { .. }
@@ -310,13 +300,6 @@ async fn execute(
                         ),
                         "Gesture unavailable"
                     );
-                    if let Action::Launch { app } = &action {
-                        let index = app.parse::<usize>()?;
-                        ensure!(index.to_string() == *app && index > 0, "Invalid number");
-                        input["app"] =
-                            json!(&apps.get(index - 1).context("Unknown number")?.bundle_id);
-                        stats.log("launch_start");
-                    }
                     if let Action::Type { text } = &action {
                         ensure!(
                             !text.is_empty()
@@ -338,9 +321,6 @@ async fn execute(
                 let sent = Instant::now();
                 let ack = phone.dev.stream_input(&input, current).await?;
                 let roundtrip = sent.elapsed();
-                if launch {
-                    stats.log("launch_end");
-                }
                 stats.acknowledged += 1;
                 if ack["outcome"] == "rejected" {
                     stats.rejected += 1;

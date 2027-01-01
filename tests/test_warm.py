@@ -92,12 +92,7 @@ class WarmWorker(unittest.TestCase):
                 phone.continuous.session = SimpleNamespace(rtc_events=[], rtc_cause=None)
                 self.assertIsInstance(phone, Phone)
                 self.assertTrue(phone.can_assist)
-                if sessions:
-                    self.assertEqual(phone.shortcuts, set())
-                else:
-                    self.assertEqual(phone.shortcuts, {"1", "2"})
-                    for invalid in ["0", "01", "3", "-1", "", "１"]:
-                        self.assertNotIn(invalid, phone.shortcuts)
+                self.assertFalse(hasattr(phone, "switch"))
                 self.assertNotIn("budget", kwargs)
                 self.assertTrue(all(loop.is_closed() for loop in sessions))
                 sessions.append(asyncio.get_running_loop())
@@ -110,7 +105,6 @@ class WarmWorker(unittest.TestCase):
                 "begin\n"
                 + json.dumps(
                     {
-                        "names": ["A", "B"] if i == 1 else [],
                         "instruction": "test",
                         "stream": i,
                     }
@@ -152,7 +146,7 @@ class WarmWorker(unittest.TestCase):
             phone.continuous.session = SimpleNamespace(timing=SimpleNamespace(rows=rows), rtc_events=[], rtc_cause=None)
             raise ValueError("action validation failed")
 
-        cfg = dict(names=[], instruction="private")
+        cfg = dict(instruction="private")
         output = StringIO()
         with (
             patch.object(sys, "argv", ["phone.py", "--warm"]),

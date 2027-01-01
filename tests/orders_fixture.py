@@ -85,8 +85,14 @@ async def run():
             )
             return
 
-        assert cfg["names"] == ["Phone Lab"]
-        await step(type="launch", app="1")
+        assert "names" not in cfg
+        await asyncio.to_thread(record, "open", "store")
+        for _ in range(200):
+            if trace.with_name("store-ready").exists():
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise RuntimeError("Simulator did not open the store")
         words = await read()
         y = next(y for word, y in words if "Orders" in word)
         await step(type="tap", x=865, y=y)

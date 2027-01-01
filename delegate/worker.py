@@ -155,7 +155,7 @@ def nonvisual(update):
         text = cmd.get("text")
         if isinstance(text, str):
             text = text.strip()
-            return final(text) or text.upper().startswith("HELP:") or text.startswith("APP:")
+            return final(text) or text.upper().startswith("HELP:")
     return False
 
 
@@ -379,8 +379,7 @@ class TypedSession(SkydiveSession):
                 self.help = text.partition(":")[2].strip()[:96]
                 self._begin_shutdown()
                 return
-            if not text.startswith("APP:"):
-                self.record_line(update, text)
+            self.record_line(update, text)
         super()._deliver(batch, received)
 
     def record_line(self, update, text):
@@ -528,15 +527,7 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live, finish
                     text = update.command.get("text")
                     content = text.strip() if isinstance(text, str) else ""
                     ok = update.command.get("tool") == "text1" and bool(content)
-                    if content.startswith("APP:"):
-                        cursor = None
-                        key = content[4:].strip()
-                        ok = ok and key in getattr(screen, "shortcuts", ())
-                        if ok:
-                            ok = await dispatch((), screen.switch, key)
-                            stale = not ok
-                            count += int(ok)
-                    elif ok:
+                    if ok:
                         session.record_line(update, content)
                 elif (
                     kind == "computer.press"

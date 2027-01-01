@@ -42,7 +42,7 @@ final class Control {
   #endif
 
   init() throws {
-    // The relay owns the optional shortcut list. Only manual sessions need this file.
+    // Only manual sessions use an app list.
     if getenv("CONTROL_WS") != nil { apps = []; return }
     let path = URL.libraryDirectory.appendingPathComponent("lab-apps.json")
     apps = try JSONDecoder().decode([[String: String]].self, from: Data(contentsOf: path))

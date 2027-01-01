@@ -51,15 +51,7 @@ impl Transport {
         self.pending = Some((
             allowed(
                 kind,
-                &[
-                    "tap",
-                    "double_tap",
-                    "type",
-                    "home",
-                    "drag",
-                    "stroke",
-                    "launch",
-                ],
+                &["tap", "double_tap", "type", "home", "drag", "stroke"],
             )
             .unwrap_or("unknown"),
             Instant::now(),

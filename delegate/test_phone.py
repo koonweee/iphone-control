@@ -218,8 +218,3 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await self.live.apply([1], self.p.tap, 1, 2))
             self.assertEqual(self.live.session.skip_reason, "stream_changed")
             submit.assert_called_once()
-
-    async def test_launch_passes_number(self):
-        with patch.object(self.p, "step", AsyncMock()) as step:
-            await self.p.switch("2")
-            step.assert_awaited_once_with({"type": "launch", "app": "2"})

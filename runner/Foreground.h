@@ -21,4 +21,3 @@ BOOL ScreenUnlocked(void);
 id _Nullable ActiveApplication(pid_t pid);
 NSArray * _Nullable InputApplications(void);
 BOOL KeyboardFocus(id _Nonnull node);
-NSArray<NSDictionary<NSString *, NSString *> *> * _Nonnull InstalledApplications(void);

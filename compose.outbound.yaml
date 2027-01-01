@@ -23,5 +23,4 @@ services:
       KEY_FILE: /test/key
       TOKEN_FILE: /test/token
       LAB_ALERT_FILE: /credentials/alert
-      APPS_FILE: /credentials/apps.json
       LAB_MODEL: fixture
