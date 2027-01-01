@@ -31,4 +31,10 @@ flowchart TD
 
 Live video goes to Skydive. The calling agent receives a report and, when available, a final screenshot.
 
+## Acknowledgements
+
+Built on OpenAI’s Skydive using [Kevin Jose Thomas’s unofficial Python SDK](https://github.com/kevinjosethomas/skydive).
+
+Also inspired by: [Freefall](https://github.com/colonelpanic8/freefall), [Skydive iOS](https://github.com/JuanQuenga/skydive-ios), [iCTRL](https://github.com/OpenMinis/iCTRL), [WebDriverAgent](https://github.com/appium/WebDriverAgent) and [Trek](https://github.com/dokyit/Trek).
+
 [Setup guide](docs/setup.md) · [Security and privacy](SECURITY.md) · [Design principles](docs/principles.md) · [0BSD license](LICENSE)
