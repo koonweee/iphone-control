@@ -1,5 +1,4 @@
 #import <Foundation/Foundation.h>
-pid_t ForegroundPID(void);
 void SkipAnimationWaits(void);
 
 BOOL SendCommandKey(NSString * _Nonnull key);
@@ -12,6 +11,3 @@ typedef NSData * _Nullable (^LabJPEGReader)(void);
 LabJPEGReader _Nullable LabMakeReader(void);
 NSData * _Nullable LabScreenshotJPEG(void);
 BOOL ScreenUnlocked(void);
-id _Nullable ActiveApplication(pid_t pid);
-NSArray * _Nullable InputApplications(void);
-BOOL KeyboardFocus(id _Nonnull node);

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from skydive.actions import Batch
 import weakref
 from contextlib import redirect_stdout
 from io import StringIO
@@ -30,7 +31,7 @@ class WarmWorker(unittest.TestCase):
                        if text else {"type": "computer.confirm"})
             update = SimpleNamespace(op=Operation.READY, command=command, capture_ms=1,command_type=None)
             session.frames.lookup.return_value = SimpleNamespace(width=8,height=8)
-            batch = SimpleNamespace(updates=[update])
+            batch = Batch(1, (update,))
             TypedSession._deliver(session, batch, 0)
             session._begin_shutdown.assert_called_once()
             self.assertEqual(session.help, expected)
@@ -50,7 +51,7 @@ class WarmWorker(unittest.TestCase):
             for text in ["no HELP: here", "HELP", "HELP: Check the screen"]:
                 command = {"type":"computer.ink", "tool":"text1", "text":text, "points":["1,2"]}
                 update = SimpleNamespace(op=Operation.READY, command=command, capture_ms=1,command_type=None)
-                TypedSession._deliver(session, SimpleNamespace(updates=[update]), 0)
+                TypedSession._deliver(session, Batch(1, (update,)), 0)
         session._begin_shutdown.assert_called_once()
         self.assertEqual(session.help, "Check the screen")
 

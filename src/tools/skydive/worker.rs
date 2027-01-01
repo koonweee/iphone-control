@@ -441,9 +441,6 @@ pub(super) fn timing(row: &Value, segment: u32) -> Value {
                 "ink_outside_picture",
                 "projection_error",
                 "worker_skip",
-                "secure_field",
-                "unknown_foreground",
-                "ax_unavailable",
                 "unsupported_target",
                 "stream_changed",
                 "worker_frame_missing",
@@ -530,10 +527,10 @@ mod tests {
 
     #[test]
     fn timing_excludes_content() {
-        let typed = json!({"result":"secure_field","text":"private"});
+        let typed = json!({"result":"unsupported_target","text":"private"});
         assert_eq!(
             timing(&typed, 0),
-            json!({"result":"secure_field","segment":0})
+            json!({"result":"unsupported_target","segment":0})
         );
         let row = json!({"kind":"final","frame":12,"ready_ms":43,"capture_ms":-1,"result":"private","text":"private","queued":"private"});
         assert_eq!(

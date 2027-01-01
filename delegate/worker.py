@@ -153,12 +153,12 @@ HOTKEY = {"spotlight": "spotlight", "show_spotlight": "spotlight",
 def nonvisual(update):
     cmd = update.command or {}
     kind = cmd.get("type")
-    if kind in ("computer.sleep", "computer.confirm"):
+    if kind in ("computer.sleep", "computer.confirm", "computer.text"):
         return True
     if kind == "computer.press":
-        return PRESS.get(str(cmd.get("key")).lower()) in ("home", "spotlight")
+        return PRESS.get(str(cmd.get("key")).lower()) in ("home", "spotlight", "select_all")
     if kind == "computer.hotkey":
-        return HOTKEY.get(str(cmd.get("name")).lower()) == "spotlight"
+        return HOTKEY.get(str(cmd.get("name")).lower()) in ("spotlight", "select_all")
     if kind == "computer.ink" and cmd.get("tool") == "text1":
         text = cmd.get("text")
         if isinstance(text, str):
@@ -384,7 +384,10 @@ class TypedSession(SkydiveSession):
                 self._begin_shutdown()
                 return
             self.record_line(update, text)
-        super()._deliver(batch, received)
+        # CommandStream has already validated and assembled previews. Only
+        # completed actions and cancellation events need a consumer slot.
+        events = tuple(u for u in batch.updates if u.op not in (Operation.BEGIN, Operation.DELTA))
+        super()._deliver(replace(batch, updates=events), received)
 
     def record_line(self, update, text):
         self.last_ink = time.monotonic()
@@ -562,13 +565,12 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live):
                     count += int(ok)
                 elif (
                     kind == "computer.text"
-                    and frame
                     and isinstance(value, str)
                     and 0 < len(value.encode()) <= 4096
                     and all(c == "\n" or ord(c) >= 32 and not 127 <= ord(c) <= 159 for c in value)
                 ):
                     cursor = None
-                    ok = await dispatch((update.capture_ms,), screen.type_text, value)
+                    ok = await dispatch((), screen.type_text, value)
                     stale = not ok
                     count += int(ok)
                 elif tap and frame and kind == "computer.move":

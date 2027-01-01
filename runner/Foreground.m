@@ -1,21 +1,6 @@
 #import "Foreground.h"
 #import <XCTest/XCTest.h>
 
-// Private XCTest queries. Keep OS-dependent selectors out of the command loop.
-@interface NSObject (RunnerQueries)
-- (id)accessibilityInterface;
-- (NSArray *)activeApplications;
-- (pid_t)processID;
-@end
-
-pid_t ForegroundPID(void) {
-    @try {
-        id interface = [XCUIDevice.sharedDevice accessibilityInterface];
-        id front = [[interface activeApplications] firstObject];
-        return [[front valueForKey:@"processIdentifier"] intValue];
-    } @catch (NSException *exception) { return 0; }
-}
-
 // The system's synthesis path avoids an element lookup and XCTest's idle wait.
 @interface XCPointerEventPath : NSObject
 - (instancetype)initForTextInput;
@@ -85,10 +70,11 @@ BOOL SendCommandKey(NSString *key) {
 BOOL SendControlText(NSString *text) {
     @try {
         XCPointerEventPath *path = [[NSClassFromString(@"XCPointerEventPath") alloc] initForTextInput];
-        [path typeText:text atOffset:0 typingSpeed:60 shouldRedact:YES];
+        const unsigned long long speed = 24;
+        [path typeText:text atOffset:0 typingSpeed:speed shouldRedact:YES];
         XCSynthesizedEventRecord *record = [[NSClassFromString(@"XCSynthesizedEventRecord") alloc] initWithName:@"Text"];
         [record addPointerEventPath:path];
-        return AwaitLabEvent(record, 0);
+        return AwaitLabEvent(record, (double)text.length / speed);
     } @catch (NSException *error) { return NO; }
 }
 
@@ -233,35 +219,4 @@ BOOL ScreenUnlocked(void) {
     uint64_t state = UINT64_MAX;
     return token >= 0 && notify_get_state(token, &state) == NOTIFY_STATUS_OK && state == 0;
 #endif
-}
-
-@interface NSObject (FocusProcess)
-- (id)applicationProcessTracker;
-- (id)monitoredApplicationWithProcessIdentifier:(int)pid;
-@end
-
-// XCTest needs a process handle for role inspection and targeted typing.
-// No bundle lookup and no comparison to an expected application.
-id ActiveApplication(pid_t pid) {
-    if (pid <= 0) return nil;
-    @try {
-        id ax = [XCUIDevice.sharedDevice accessibilityInterface];
-        return [[ax applicationProcessTracker] monitoredApplicationWithProcessIdentifier:pid];
-    } @catch (NSException *e) { return nil; }
-}
-
-NSArray *InputApplications(void) {
-    @try {
-        id ax = [XCUIDevice.sharedDevice accessibilityInterface];
-        NSMutableArray *apps = [NSMutableArray array];
-        for (id element in [ax activeApplications]) {
-            id app = ActiveApplication([[element valueForKey:@"processIdentifier"] intValue]);
-            if (app && ![apps containsObject:app]) [apps addObject:app];
-        }
-        return apps;
-    } @catch (NSException *e) { return nil; }
-}
-BOOL KeyboardFocus(id node) {
-    @try { return [[node valueForKey:@"hasKeyboardFocus"] boolValue]; }
-    @catch (NSException *e) { return NO; }
 }

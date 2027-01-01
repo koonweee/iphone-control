@@ -168,16 +168,19 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                             dict(type="computer.hotkey", name="paste"), finish])
         self.p.step.assert_not_awaited()
 
-    async def test_only_spotlight_can_run_without_field_context(self):
+    async def test_text_and_shortcuts_do_not_require_frame_history(self):
         task = asyncio.create_task(self.execute())
         await self.live.started.wait()
         session = self.live.session
         for _ in range(65):
             session.frames.record(VideoFrame(4, 4), 0)
         session.feed(dict(type="computer.press", key="cmd+a"))
-        session.feed(dict(type="computer.press", key="cmd+space"), finish, unstamped=True)
-        self.assertEqual((await task)["actions"], 1)
-        self.p.step.assert_awaited_once_with(dict(type="spotlight"))
+        session.feed(dict(type="computer.press", key="cmd+space"),
+                     dict(type="computer.hotkey", name="select_all"),
+                     dict(type="computer.text", text="Café\n東京 🥭"), finish, unstamped=True)
+        self.assertEqual((await task)["actions"], 4)
+        self.assertEqual([c.args[0]["type"] for c in self.p.step.await_args_list],
+                         ["select_all", "spotlight", "select_all", "type"])
 
     async def test_unstamped_help_interrupts(self):
         task = asyncio.create_task(self.execute([sleep(60000), move(1, 1), click]))
@@ -191,11 +194,45 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         await self.live.started.wait()
         session = self.live.session
         session.frames.invalidate()
-        session.feed(move(1, 2), click, dict(type="computer.text", text="hello"),
+        session.feed(move(1, 2), click,
                      ink("ordinary annotation"), finish)
         self.assertEqual((await task)["report"], "FINAL: verified")
-        self.assertEqual([r[1] for r in self.live.results], ["skipped"] * 4 + ["succeeded"])
+        self.assertEqual([r[1] for r in self.live.results], ["skipped"] * 3 + ["succeeded"])
         self.p.step.assert_not_awaited()
+
+    async def test_text_previews_do_not_fill_consumer_queue(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def input_ack(action):
+            entered.set()
+            await release.wait()
+            return 1.0
+
+        self.p.step.side_effect = input_ack
+        task = asyncio.create_task(self.execute([dict(type="computer.text", text="first")]))
+        await asyncio.wait_for(entered.wait(), 1)
+        session = self.live.session
+
+        def deliver(*updates):
+            session.seq += 1
+            raw = json.dumps(dict(type="computer.commands", batch_seq=session.seq,
+                                  updates=updates))
+            session._dispatch(session._decode_message(raw), time.monotonic(), False)
+
+        begin = dict(op="begin", command_id="draft", command_type="computer.text",
+                     input_video_capture_ntp_ms=session.ref)
+        delta = dict(op="delta", command_id="draft", field="text", append="a")
+        deliver(begin, delta, delta)
+        for _ in range(42):
+            deliver(delta, delta, delta)
+        self.assertTrue(session._queue.empty())
+        deliver(dict(op="cancelled", command_id="draft"))
+        self.assertIn("draft", session._cancelled)
+        session.feed(dict(type="computer.text", text="second"), finish)
+        release.set()
+        self.assertEqual((await task)["actions"], 2)
+        self.assertEqual([c.args[0]["text"] for c in self.p.step.await_args_list],
+                         ["first", "second"])
 
     async def test_relative_sleep_between_actions(self):
         times = []

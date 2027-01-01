@@ -15,10 +15,18 @@ impl Runner {
         req["key"] = json!(self.key);
         let mut bytes = serde_json::to_vec(&req)?;
         bytes.push(b'\n');
-        let mut response = tokio::time::timeout(Duration::from_secs(30), self.link.request(bytes))
-            .await
-            .context("Runner timeout")??
-            .to_vec();
+        // A long text event can outlast the ordinary transport timeout.
+        // The enclosing execution budget still limits the entire delegation.
+        let wait = if req["action"]["type"] == "type" {
+            75
+        } else {
+            30
+        };
+        let mut response =
+            tokio::time::timeout(Duration::from_secs(wait), self.link.request(bytes))
+                .await
+                .context("Runner timeout")??
+                .to_vec();
         let end = response
             .iter()
             .position(|b| *b == b'\n')
@@ -73,13 +81,7 @@ impl Runner {
                 || (reply["outcome"] == "rejected"
                     && matches!(
                         reply["reason"].as_str(),
-                        Some(
-                            "stream_changed"
-                                | "secure_field"
-                                | "unknown_foreground"
-                                | "ax_unavailable"
-                                | "unsupported_target"
-                        )
+                        Some("stream_changed" | "unsupported_target")
                     )),
             "Unconfirmed input"
         );

@@ -85,7 +85,7 @@ extension Control {
           if count == 0 { first = start }
           count += 1
           self.frameMetrics = [
-            "runner_build":45,"target_hz":15,"frames":count,"span_us":Int((start-first)*1e6),
+            "runner_build":Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0,"target_hz":15,"frames":count,"span_us":Int((start-first)*1e6),
             "geometry_us":Int((checked-validating)*1e6),
             "validation_wait_us":Int((validating-encoded)*1e6),
             "validation_us":Int((checked-validating)*1e6),"cycle_us":Int((checked-start)*1e6)]
@@ -156,30 +156,6 @@ extension Control {
       guard selecting || !text.isEmpty, text.utf8.count <= 4096,
             text.unicodeScalars.allSatisfy({$0 == "\n" || !CharacterSet.controlCharacters.contains($0)})
       else { return reject("unsupported_target") }
-      let pid = ForegroundPID()
-      guard pid > 0, let apps = InputApplications() as? [XCUIApplication], !apps.isEmpty
-      else {return reject("unknown_foreground")}
-      // A system overlay may expose no focus. Never emit a newline
-      // without positive evidence of a single multiline editor.
-      let multiline = text.contains("\n")
-      var focused = false
-      for app in apps {
-        guard let root = try? app.snapshot() else {return reject("ax_unavailable")}
-        var pending = [root]
-        while let node = pending.popLast() {
-          if KeyboardFocus(node) {
-            if node.elementType == .secureTextField {return reject("secure_field")}
-            if multiline && (focused || node.elementType != .textView) {
-              return reject("unsupported_target")
-            }
-            focused = true
-          }
-          pending.append(contentsOf:node.children)
-        }
-      }
-      if multiline && !focused {return reject("unsupported_target")}
-      guard ForegroundPID() == pid, unlocked, mapping == orientation,
-        getenv("CONTROL_REVOKED") == nil, streamID == id else { throw Failure.changed }
       guard (selecting ? SendCommandKey("a") : SendControlText(text)) else {throw Failure.invalid}
     default: throw Failure.invalid
     }

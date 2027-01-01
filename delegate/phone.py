@@ -17,7 +17,7 @@ from renew import Reauthenticate, access
 from skydive.signaling import SignalingError
 from worker import CommandTiming, credential, error_kind, offer, run
 
-REJECTIONS = ("stream_changed","secure_field","unknown_foreground","ax_unavailable","unsupported_target")
+REJECTIONS = ("stream_changed", "unsupported_target")
 
 CONTEXT = """You control a real iPhone through live screen video. Complete the owner's objective independently across apps and screens. Use the current screen to decide what to do.
 
