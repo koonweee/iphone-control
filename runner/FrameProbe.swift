@@ -149,14 +149,16 @@ extension Control {
     case "home": XCUIDevice.shared.press(.home)
     case "spotlight":
       guard SendCommandKey(" ") else {throw Failure.invalid}
-    case "select_all", "type":
+    case "select_all", "type", "clipboard":
       func reject(_ reason:String) -> Object { ["outcome":"rejected","reason":reason] }
       let selecting = op == "select_all"
       let text = action["text"] as? String ?? ""
       guard selecting || !text.isEmpty, text.utf8.count <= 4096,
             text.unicodeScalars.allSatisfy({$0 == "\n" || !CharacterSet.controlCharacters.contains($0)})
       else { return reject("unsupported_target") }
-      if selecting {
+      if op == "clipboard" {
+        if let reason = try prepareClipboard(text, stream: id) { return reject(reason) }
+      } else if selecting {
         guard SendCommandKey("a") else { throw Failure.invalid }
       } else {
         typingEvent("TS")

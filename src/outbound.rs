@@ -70,6 +70,7 @@ impl Transport {
                     "tap",
                     "double_tap",
                     "type",
+                    "clipboard",
                     "home",
                     "spotlight",
                     "select_all",

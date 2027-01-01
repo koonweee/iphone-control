@@ -148,6 +148,9 @@ enum Input {
         to_x: f64,
         to_y: f64,
     },
+    Clipboard {
+        text: String,
+    },
     Type {
         text: String,
     },
@@ -331,7 +334,11 @@ async fn execute(
                 if let Some(text) = input["text"].as_str() {
                     worker::record(
                         stats.session,
-                        "typing_submitted",
+                        if input["type"] == "clipboard" {
+                            "clipboard_submitted"
+                        } else {
+                            "typing_submitted"
+                        },
                         json!({
                             "submission":stats.submitted, "utf16_units":text.encode_utf16().count(),
                             "remaining_ms":budget.remaining().as_millis(),
@@ -457,6 +464,10 @@ mod tests {
         for name in ["home", "spotlight", "select_all"] {
             assert!(serde_json::from_value::<Input>(json!({"type":name})).is_ok());
             assert!(serde_json::from_value::<Input>(json!({"type":name,"extra":true})).is_err());
+        }
+        for name in ["type", "clipboard"] {
+            assert!(serde_json::from_value::<Input>(json!({"type":name,"text":"茶\n☕"})).is_ok());
+            assert!(serde_json::from_value::<Input>(json!({"type":name})).is_err());
         }
         assert!(serde_json::from_value::<Input>(json!({"type":"unknown"})).is_err());
     }

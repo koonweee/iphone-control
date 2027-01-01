@@ -220,3 +220,21 @@ BOOL ScreenUnlocked(void) {
     return token >= 0 && notify_get_state(token, &state) == NOTIFY_STATUS_OK && state == 0;
 #endif
 }
+
+// Resolve only the front process, on demand. Do not walk its accessibility tree.
+@interface NSObject (ClipboardQueries)
+- (id)accessibilityInterface;
+- (NSArray *)activeApplications;
+- (id)applicationProcessTracker;
+- (id)monitoredApplicationWithProcessIdentifier:(int)pid;
+@end
+
+id ForegroundApplication(void) {
+    @try {
+        id ax = [XCUIDevice.sharedDevice accessibilityInterface];
+        id front = [[ax activeApplications] firstObject];
+        pid_t pid = [[front valueForKey:@"processIdentifier"] intValue];
+        if (pid <= 0 || pid == NSProcessInfo.processInfo.processIdentifier) return nil;
+        return [[ax applicationProcessTracker] monitoredApplicationWithProcessIdentifier:pid];
+    } @catch (NSException *error) { return nil; }
+}

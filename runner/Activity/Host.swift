@@ -17,6 +17,10 @@ private func stamp(_ stage: String) {
 @MainActor final class Lifecycle: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
   static let shared = Lifecycle()
   var current: Session?
+  @Published var copying = false
+  @objc func clipboardStatus(_ note: Notification) {
+    copying = running && note.object as? Bool == true
+  }
   @Published var running = false
   @Published var connected = false
   @Published var cancelled = false
@@ -37,6 +41,7 @@ private func stamp(_ stage: String) {
     stamp("wake")
     UNUserNotificationCenter.current().delegate = self
     let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(clipboardStatus), name: .init("ClipboardStatus"), object: nil)
     center.addObserver(self, selector: #selector(didConnect), name: .init("ControlRelayConnected"), object: nil)
     center.addObserver(
       self, selector: #selector(stop), name: .init("LocalControlStop"), object: nil)
@@ -237,6 +242,7 @@ private func stamp(_ stage: String) {
       sequence = 0
       revision += 1
       connected = false
+      copying = false
       running = false
       cancelled = false
       ending = false
@@ -339,7 +345,10 @@ private func stamp(_ stage: String) {
   var body: some Scene {
     WindowGroup {
       Group {
-        if let tap = session.handoff {
+        if session.copying {
+          HandoffView(agent: nil, display: session.display, copying: true,
+                      stopping: session.cancelled, stop: session.stopHandoff)
+        } else if let tap = session.handoff {
           HandoffView(agent: tap.displayName, display: session.display,
                       stopping: session.cancelled, stop: session.stopHandoff)
         } else {
@@ -384,6 +393,7 @@ private func stamp(_ stage: String) {
 private struct HandoffView: View {
   let agent: String?
   let display: Approval.Display
+  var copying = false
   let stopping: Bool
   let stop: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduced
@@ -392,7 +402,7 @@ private struct HandoffView: View {
 
   private var subtitle: String {
     if stopping { return "Stopping…" }
-    return "Connecting…"
+    return copying ? "Returning to your app shortly" : "Connecting…"
   }
 
   var body: some View {
@@ -406,7 +416,7 @@ private struct HandoffView: View {
         .padding(.bottom, 18)
         .accessibilityHidden(true)
         .onAppear { spinning = true }
-        Text(agent.map { "Handing over to \($0)" } ?? "Handing over control")
+        Text(copying ? "Copying text to clipboard…" : agent.map { "Handing over to \($0)" } ?? "Handing over control")
           .font(.title2.weight(.semibold)).tracking(-0.5)
         Text(subtitle).font(.body).foregroundStyle(.secondary)
       }

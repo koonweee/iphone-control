@@ -14,6 +14,6 @@ if len(devices)!=1: sys.exit("Expected one paired USB iPhone")
 print(devices[0]["identifier"])')
 bid=$(sed -n 's/^APNS_TOPIC=//p' secrets/apns.env)
 [[ "$bid" == *.xctrunner ]] || exit 2
-xcrun devicectl device info lockState --device "$phone" | grep -q 'passcodeRequired: false'
+xcrun devicectl device info lockState --device "$phone" | grep 'passcodeRequired: false' >/dev/null
 DEVICECTL_CHILD_PHONE_LAB_TRIAL="$1" xcrun devicectl device process launch \
   --device "$phone" --terminate-existing -q "$bid"

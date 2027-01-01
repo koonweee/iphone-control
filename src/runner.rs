@@ -81,7 +81,13 @@ impl Runner {
                 || (reply["outcome"] == "rejected"
                     && matches!(
                         reply["reason"].as_str(),
-                        Some("stream_changed" | "unsupported_target")
+                        Some(
+                            "stream_changed"
+                                | "unsupported_target"
+                                | "clipboard_target_unavailable"
+                                | "clipboard_write_failed"
+                                | "clipboard_return_failed"
+                        )
                     )),
             "Unconfirmed input"
         );

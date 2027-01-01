@@ -11,3 +11,4 @@ typedef NSData * _Nullable (^LabJPEGReader)(void);
 LabJPEGReader _Nullable LabMakeReader(void);
 NSData * _Nullable LabScreenshotJPEG(void);
 BOOL ScreenUnlocked(void);
+id _Nullable ForegroundApplication(void);

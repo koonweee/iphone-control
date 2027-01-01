@@ -1,6 +1,7 @@
 """One typed task per WebRTC session."""
 
 import asyncio
+import json
 import time
 import re
 import math
@@ -150,6 +151,20 @@ HOTKEY = {"spotlight": "spotlight", "show_spotlight": "spotlight",
           "cmd_space": "spotlight", "select_all": "select_all", "cmd_a": "select_all"}
 
 
+def clipboard_text(content):
+    try:
+        lines = json.loads(content.removeprefix("CLIPBOARD:"))
+        if isinstance(lines, list) and all(isinstance(line, str) for line in lines):
+            text = "\n".join(lines)
+            if 0 < len(text.encode()) <= 4096 and all(
+                c == "\n" or ord(c) >= 32 and not 127 <= ord(c) <= 159 for c in text
+            ):
+                return text
+    except (ValueError, RecursionError):
+        pass
+    return None
+
+
 def nonvisual(update):
     cmd = update.command or {}
     kind = cmd.get("type")
@@ -163,7 +178,7 @@ def nonvisual(update):
         text = cmd.get("text")
         if isinstance(text, str):
             text = text.strip()
-            return final(text) or text.upper().startswith("HELP:")
+            return final(text) or text.upper().startswith("HELP:") or text.startswith("CLIPBOARD:")
     return False
 
 
@@ -366,6 +381,8 @@ class TypedSession(SkydiveSession):
             if not isinstance(text, str) or not text.strip():
                 continue
             text = text.strip()
+            if text.startswith("CLIPBOARD:"):
+                continue
             help_request = text.upper().startswith("HELP:")
             if not (terminal or help_request):
                 continue
@@ -551,7 +568,15 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live):
                     text = update.command.get("text")
                     content = text.strip() if isinstance(text, str) else ""
                     ok = update.command.get("tool") == "text1" and bool(content)
-                    if ok:
+                    if ok and content.startswith("CLIPBOARD:"):
+                        cursor = None
+                        payload = clipboard_text(content)
+                        ok = False
+                        if payload is not None:
+                            ok = await dispatch((), screen.prepare_clipboard, payload)
+                            stale = not ok
+                            count += int(ok)
+                    elif ok:
                         session.record_line(update, content)
                 elif kind == "computer.hold" and str(value).lower() in COMMAND_KEYS:
                     cursor = None

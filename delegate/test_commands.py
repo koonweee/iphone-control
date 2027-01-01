@@ -99,6 +99,32 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             live=self.live,
         )
 
+    async def test_clipboard_is_explicit_and_preserves_lines(self):
+        task = asyncio.create_task(self.execute())
+        await self.live.started.wait()
+        literal = 'CLIPBOARD:["ordinary"]'
+        lines = ['Café 🥭', '', '東京 "a" \\folder']
+        self.live.session.feed(
+            ink('CLIPBOARD:' + json.dumps(lines)),
+            dict(type="computer.text", text=literal), finish, unstamped=True)
+        result = await task
+        self.assertEqual(result["report"], "FINAL: verified")
+        self.assertEqual([c.args[0] for c in self.p.step.await_args_list], [
+            {"type":"clipboard", "text":"\n".join(lines)},
+            {"type":"type", "text":literal}])
+
+    async def test_invalid_clipboard_never_becomes_input_or_report(self):
+        args = ["bad", "[]", '[""]', '[3]', r'["\t"]', r'["\ud800"]', json.dumps(["茶"*1400])]
+        result = await self.execute([*(ink("CLIPBOARD:"+v) for v in args), finish])
+        self.assertEqual(result["report"], "FINAL: verified")
+        self.p.step.assert_not_awaited()
+
+    async def test_clipboard_rejection_does_not_type_or_retry(self):
+        self.p.step.return_value = "clipboard_target_unavailable"
+        await self.execute([ink('CLIPBOARD:["sample"]'), finish])
+        self.p.step.assert_awaited_once_with({"type":"clipboard", "text":"sample"})
+        self.assertEqual(self.live.results[0][1], "skipped")
+
     async def test_expired_report_with_and_without_stop(self):
         for suffix in ([], [dict(type="computer.stop")]):
             task = asyncio.create_task(self.execute())
