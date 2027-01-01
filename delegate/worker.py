@@ -145,10 +145,10 @@ class CommandTiming:
 
 
 COMMAND_KEYS = {"cmd", "command", "meta"}
-PRESS = {"home": "home", "cmd+space": "spotlight", "cmd+a": "select_all",
-         "command+space": "spotlight", "command+a": "select_all"}
+PRESS = {"home": "home", "cmd+space": "spotlight",
+         "command+space": "spotlight"}
 HOTKEY = {"spotlight": "spotlight", "show_spotlight": "spotlight",
-          "cmd_space": "spotlight", "select_all": "select_all", "cmd_a": "select_all"}
+          "cmd_space": "spotlight"}
 
 
 def clipboard_text(content):
@@ -171,9 +171,9 @@ def nonvisual(update):
     if kind in ("computer.sleep", "computer.confirm", "computer.text"):
         return True
     if kind == "computer.press":
-        return PRESS.get(str(cmd.get("key")).lower()) in ("home", "spotlight", "select_all")
+        return PRESS.get(str(cmd.get("key")).lower()) is not None
     if kind == "computer.hotkey":
-        return HOTKEY.get(str(cmd.get("name")).lower()) in ("spotlight", "select_all")
+        return HOTKEY.get(str(cmd.get("name")).lower()) == "spotlight"
     if kind == "computer.ink" and cmd.get("tool") == "text1":
         text = cmd.get("text")
         if isinstance(text, str):
@@ -547,8 +547,8 @@ async def run(signal, screen, instruction, tap, timeout, *, scroll, live):
                     # A Command chord is one atomic iOS input. Never hold a real key
                     # across commands or acknowledge the modifier ahead of the chord.
                     if modifier in session._pending_results:
-                        if kind == "computer.press" and str(value).lower() in ("space", "a"):
-                            shortcut = PRESS["cmd+" + value.lower()]
+                        if kind == "computer.press" and str(value).lower() == "space":
+                            shortcut = "spotlight"
                             pair_id = modifier
                         else:
                             acknowledge(modifier)

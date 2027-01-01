@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 void SkipAnimationWaits(void);
 
-BOOL SendCommandKey(NSString * _Nonnull key);
+BOOL SendSpotlight(void);
 BOOL SendControlText(NSString * _Nonnull text);
 BOOL SendLabTaps(double x, double y, int count);
 BOOL SendLabStroke(NSArray<NSArray<NSNumber *> *> * _Nonnull points, double lift);

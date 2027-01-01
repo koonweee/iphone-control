@@ -73,7 +73,6 @@ impl Transport {
                     "clipboard",
                     "home",
                     "spotlight",
-                    "select_all",
                     "drag",
                     "stroke",
                 ],

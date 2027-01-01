@@ -165,28 +165,37 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r[1] for r in self.live.results],
                          ["succeeded", "succeeded", "succeeded"])
 
-    async def test_shortcuts_and_replacement(self):
+    async def test_spotlight_and_direct_typing(self):
         def press(key):
             return dict(type="computer.press", key=key)
         result = await self.execute([press("Cmd+Space"), press("cmd+a"),
                                      dict(type="computer.text", text="Phone Lab"),
                                      press("cmd+tab"), press("Return"), finish])
-        self.assertEqual(result["actions"], 3)
+        self.assertEqual(result["actions"], 2)
         self.assertEqual([c.args[0] for c in self.p.step.await_args_list],
-                         [dict(type="spotlight"), dict(type="select_all"),
+                         [dict(type="spotlight"),
                           dict(type="type", text="Phone Lab")])
 
-    async def test_hotkeys_and_modifier_chord(self):
+    async def test_spotlight_hotkey_and_modifier_chord(self):
         result = await self.execute([
             dict(type="computer.hotkey", name="spotlight"),
+            dict(type="computer.hold", key="Command"),
+            dict(type="computer.press", key="space"),
+            dict(type="computer.release", key="Command"), finish])
+        self.assertEqual(result["actions"], 2)
+        self.assertEqual([c.args[0]["type"] for c in self.p.step.await_args_list],
+                         ["spotlight", "spotlight"])
+        self.assertTrue(all(r[1] == "succeeded" for r in self.live.results))
+
+    async def test_editing_shortcuts_cannot_issue_input(self):
+        await self.execute([
             dict(type="computer.hotkey", name="select_all"),
+            dict(type="computer.hotkey", name="cmd_a"),
+            dict(type="computer.press", key="command+a"),
             dict(type="computer.hold", key="Command"),
             dict(type="computer.press", character="a"),
             dict(type="computer.release", key="Command"), finish])
-        self.assertEqual(result["actions"], 3)
-        self.assertEqual([c.args[0]["type"] for c in self.p.step.await_args_list],
-                         ["spotlight", "select_all", "select_all"])
-        self.assertTrue(all(r[1] == "succeeded" for r in self.live.results))
+        self.p.step.assert_not_awaited()
 
     async def test_modifier_cannot_leak_to_unrelated_press(self):
         await self.execute([dict(type="computer.hold", key="cmd"), sleep(1),
@@ -200,13 +209,12 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         session = self.live.session
         for _ in range(65):
             session.frames.record(VideoFrame(4, 4), 0)
-        session.feed(dict(type="computer.press", key="cmd+a"))
-        session.feed(dict(type="computer.press", key="cmd+space"),
-                     dict(type="computer.hotkey", name="select_all"),
+        session.feed(dict(type="computer.press", key="cmd+space"))
+        session.feed(dict(type="computer.hotkey", name="spotlight"),
                      dict(type="computer.text", text="Café\n東京 🥭"), finish, unstamped=True)
-        self.assertEqual((await task)["actions"], 4)
+        self.assertEqual((await task)["actions"], 3)
         self.assertEqual([c.args[0]["type"] for c in self.p.step.await_args_list],
-                         ["select_all", "spotlight", "select_all", "type"])
+                         ["spotlight", "spotlight", "type"])
 
     async def test_unstamped_help_interrupts(self):
         task = asyncio.create_task(self.execute([sleep(60000), move(1, 1), click]))

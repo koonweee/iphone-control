@@ -156,7 +156,6 @@ enum Input {
     },
     Home {},
     Spotlight {},
-    SelectAll {},
 }
 
 async fn execute(
@@ -461,7 +460,7 @@ mod tests {
     }
     #[test]
     fn fixed_inputs_only() {
-        for name in ["home", "spotlight", "select_all"] {
+        for name in ["home", "spotlight"] {
             assert!(serde_json::from_value::<Input>(json!({"type":name})).is_ok());
             assert!(serde_json::from_value::<Input>(json!({"type":name,"extra":true})).is_err());
         }

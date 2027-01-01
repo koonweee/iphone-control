@@ -148,18 +148,15 @@ extension Control {
       guard SendLabDrag(p.x,p.y,q.x,q.y) else { throw Failure.invalid }
     case "home": XCUIDevice.shared.press(.home)
     case "spotlight":
-      guard SendCommandKey(" ") else {throw Failure.invalid}
-    case "select_all", "type", "clipboard":
+      guard SendSpotlight() else {throw Failure.invalid}
+    case "type", "clipboard":
       func reject(_ reason:String) -> Object { ["outcome":"rejected","reason":reason] }
-      let selecting = op == "select_all"
       let text = action["text"] as? String ?? ""
-      guard selecting || !text.isEmpty, text.utf8.count <= 4096,
+      guard !text.isEmpty, text.utf8.count <= 4096,
             text.unicodeScalars.allSatisfy({$0 == "\n" || !CharacterSet.controlCharacters.contains($0)})
       else { return reject("unsupported_target") }
       if op == "clipboard" {
         if let reason = try prepareClipboard(text, stream: id) { return reject(reason) }
-      } else if selecting {
-        guard SendCommandKey("a") else { throw Failure.invalid }
       } else {
         typingEvent("TS")
         guard SendControlText(text) else { throw Failure.invalid }

@@ -55,11 +55,10 @@ static BOOL AwaitLabEvent(XCSynthesizedEventRecord *record, double duration) {
     return success;
 }
 
-BOOL SendCommandKey(NSString *key) {
-    if (![key isEqualToString:@" "] && ![key isEqualToString:@"a"]) return NO;
+BOOL SendSpotlight(void) {
     @try {
         XCPointerEventPath *path = [[NSClassFromString(@"XCPointerEventPath") alloc] initForTextInput];
-        [path typeKey:key modifiers:XCUIKeyModifierCommand atOffset:0];
+        [path typeKey:@" " modifiers:XCUIKeyModifierCommand atOffset:0];
         XCSynthesizedEventRecord *record = [[NSClassFromString(@"XCSynthesizedEventRecord") alloc] initWithName:@"Key"];
         [record addPointerEventPath:path];
         return AwaitLabEvent(record, 0);
