@@ -198,7 +198,7 @@ async fn execute(
                 pump.spawn(link.video(listener, key.clone(), stream.to_string(), secret.clone()));
                 ("127.0.0.1".to_owned(), port, secret)
             };
-            let config = json!({"instruction":goal.instruction,"ip":ip,"port":port,"key":secret,"previous_help":previous_help,"handoffs":handoffs,"used":stats.submitted - stats.rejected,"stream":stream});
+            let config = json!({"execution_seconds":crate::EXECUTION_SECONDS,"instruction":goal.instruction,"ip":ip,"port":port,"key":secret,"previous_help":previous_help,"handoffs":handoffs,"used":stats.submitted - stats.rejected,"stream":stream});
             writer.write_all(format!("{config}\n").as_bytes()).await?;
             loop {
                 let index = stats.submitted;
@@ -359,7 +359,7 @@ async fn execute(
                     (*link.at_ack.borrow(), ack["input_start"].as_f64())
                 {
                     let offset = capture - start;
-                    if (-90.0..90.0).contains(&offset) {
+                    if offset.abs() <= crate::EXECUTION_SECONDS as f64 {
                         timing["latest_capture_minus_input_at_ack_us"] =
                             json!((offset * 1e6).round() as i64);
                     }

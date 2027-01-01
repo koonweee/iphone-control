@@ -9,7 +9,7 @@ use tokio::{sync::watch, time::Instant as Clock};
 
 const APPROVE: Duration = Duration::from_secs(120);
 const START: Duration = Duration::from_secs(15);
-const RUN: Duration = Duration::from_secs(75);
+const RUN: Duration = Duration::from_secs(crate::EXECUTION_SECONDS);
 // An active deadline or a fixed, non-renewable owner window.
 pub(super) struct Budget {
     deadline: watch::Sender<(Clock, bool)>,
@@ -680,7 +680,7 @@ mod tests {
         }
         let resumed = Clock::now();
         assert!(!timer.await);
-        assert_eq!(resumed.elapsed(), Duration::from_secs(15));
+        assert_eq!(resumed.elapsed(), Duration::from_secs(120));
     }
     #[tokio::test(start_paused = true)]
     async fn handoff_has_no_extension() {

@@ -39,7 +39,8 @@ final class Outbound {
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(resumeRequest), name: .init("LocalControlContinue"), object: nil)
     defer { center.removeObserver(self) }
-    var deadline = ProcessInfo.processInfo.systemUptime + 90
+    // Local backstop includes startup and teardown. The relay owns active time.
+    var deadline = ProcessInfo.processInfo.systemUptime + 180 + 15
     var endReason = "runner_receive_failed"
     socket.resume()
     let task = Task { [self] in

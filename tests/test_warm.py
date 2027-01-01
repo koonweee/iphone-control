@@ -91,6 +91,7 @@ class WarmWorker(unittest.TestCase):
             async def model(signal, phone, *args, **kwargs):
                 phone.continuous.session = SimpleNamespace(rtc_events=[], rtc_cause=None)
                 self.assertIsInstance(phone, Phone)
+                self.assertEqual(kwargs["timeout"], 180)
                 self.assertTrue(all(loop.is_closed() for loop in sessions))
                 sessions.append(asyncio.get_running_loop())
                 tokens.append(os.environ["SKYDIVE_TOKEN"])
@@ -103,6 +104,7 @@ class WarmWorker(unittest.TestCase):
                 + json.dumps(
                     {
                         "instruction": "test",
+                        "execution_seconds": 180,
                         "stream": i,
                     }
                 )
@@ -143,7 +145,7 @@ class WarmWorker(unittest.TestCase):
             phone.continuous.session = SimpleNamespace(timing=SimpleNamespace(rows=rows), rtc_events=[], rtc_cause=None)
             raise ValueError("action validation failed")
 
-        cfg = dict(instruction="private")
+        cfg = dict(instruction="private", execution_seconds=180)
         output = StringIO()
         with (
             patch.object(sys, "argv", ["phone.py"]),

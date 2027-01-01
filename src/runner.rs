@@ -18,7 +18,7 @@ impl Runner {
         // A long text event can outlast the ordinary transport timeout.
         // The enclosing execution budget still limits the entire delegation.
         let wait = if req["action"]["type"] == "type" {
-            75
+            crate::EXECUTION_SECONDS
         } else {
             30
         };

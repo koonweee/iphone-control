@@ -263,7 +263,7 @@ async def main():
                 phone,
                 cfg["instruction"],
                 phone.tap,
-                timeout=75,
+                timeout=cfg["execution_seconds"],
                 scroll=phone.scroll,
                 live=phone.continuous,
             )
