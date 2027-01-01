@@ -101,6 +101,7 @@ struct Event {
     nonce: String,
     event: String,
     elapsed_ms: u64,
+    startup_ms: Option<[u64; 4]>,
     proof: String,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -236,10 +237,21 @@ impl Ticket {
     fn event(&mut self, key: &str, e: Event) -> Option<String> {
         use subtle::ConstantTimeEq;
         self.expire();
-        let msg = format!(
+        let mut msg = format!(
             "event-v2/{}/{}/{}/{}",
             self.nonce, self.expires, e.event, e.elapsed_ms
         );
+        if let Some([approved, bootstrap, opening, connected]) = e.startup_ms {
+            if e.event != "ready"
+                || !(approved <= bootstrap
+                    && bootstrap <= opening
+                    && opening <= connected
+                    && connected <= e.elapsed_ms)
+            {
+                return None;
+            }
+            msg.push_str(&format!("/{approved}/{bootstrap}/{opening}/{connected}"));
+        }
         if self.nonce != e.nonce
             || !bool::from(sign(key, &msg).as_bytes().ct_eq(e.proof.as_bytes()))
         {
@@ -252,6 +264,20 @@ impl Ticket {
             }
             (Phase::Starting, "ready") => {
                 let now = Clock::now();
+                if let Some([approved, bootstrap, opening, connected]) = e.startup_ms {
+                    worker::record(
+                        self.session,
+                        "startup_timing",
+                        json!({
+                            "tap_to_approval_ack_ms": approved,
+                            "approval_ack_to_bootstrap_ms": bootstrap - approved,
+                            "bootstrap_to_ws_open_ms": opening - bootstrap,
+                            "ws_open_to_connected_ms": connected - opening,
+                            "connected_to_ready_send_ms": e.elapsed_ms - connected,
+                            "approval_to_ready_received_ms": now.duration_since(self.until - START).as_millis()
+                        }),
+                    );
+                }
                 self.ready = Some(now);
                 self.tap_ms = Some(e.elapsed_ms);
                 self.until = now + RUN;
@@ -414,6 +440,13 @@ impl Gate {
             {
                 return Err(deny);
             }
+            worker::record(
+                t.session,
+                "runner_ws_authenticated",
+                json!({
+                    "approval_to_ws_auth_ms": Clock::now().duration_since(t.until - START).as_millis()
+                }),
+            );
             t.link = Some(link);
             t.changes.subscribe()
         };
@@ -701,8 +734,43 @@ mod tests {
             nonce: t.nonce.clone(),
             event: kind.into(),
             elapsed_ms: 314,
+            startup_ms: None,
             proof: sign(KEY, &msg),
         }
+    }
+    #[tokio::test(start_paused = true)]
+    async fn signed_startup_near_deadline_is_independent_of_first_command() {
+        let t = ticket();
+        assert!(send(&t, "approve"));
+        tokio::time::advance(Duration::from_millis(14222)).await;
+        {
+            let mut t = t.lock().unwrap();
+            let mut e = event(&t, "ready");
+            e.startup_ms = Some([1, 2, 3, 4]);
+            assert!(t.event(KEY, e).is_none());
+            for (marks, valid) in [
+                ([500, 501, 14200, 14000], false),
+                ([500, 501, 14000, 14714], true),
+            ] {
+                let mut e = event(&t, "ready");
+                e.elapsed_ms = 14715;
+                e.startup_ms = Some(marks);
+                let [a, b, c, d] = marks;
+                let msg = format!(
+                    "event-v2/{}/{}/ready/14715/{a}/{b}/{c}/{d}",
+                    t.nonce, t.expires
+                );
+                e.proof = sign(KEY, &msg);
+                assert_eq!(
+                    t.event(KEY, e),
+                    valid.then(|| sign(KEY, &format!("ack-v2/{msg}")))
+                );
+            }
+        }
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let mut t = t.lock().unwrap();
+        t.expire();
+        assert_eq!(t.phase, Phase::Ready);
     }
     fn send(t: &Shared, kind: &str) -> bool {
         let mut t = t.lock().unwrap();

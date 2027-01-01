@@ -42,11 +42,12 @@ final class Outbound {
     // Local backstop includes startup and teardown. The relay owns active time.
     var deadline = ProcessInfo.processInfo.systemUptime + 180 + 15
     var endReason = "runner_receive_failed"
+    let opening = ProcessInfo.processInfo.systemUptime
     socket.resume()
     let task = Task { [self] in
       defer { finished = true }
       guard case .string("connected") = try await socket.receive(), !finished else { return }
-      NotificationCenter.default.post(name: .init("ControlRunnerReady"), object: nil)
+      NotificationCenter.default.post(name: .init("ControlRunnerReady"), object: opening)
       while !finished {
         endReason = "runner_receive_failed"
         guard case .data(let data) = try await socket.receive(),
@@ -55,10 +56,6 @@ final class Outbound {
           command["key"] as? String == key, let op = command["op"] as? String
         else { return }
         endReason = "runner_command_failed"
-        if getenv("CONTROL_CONTACT") == nil {
-          setenv("CONTROL_CONTACT", "1", 1)
-          NotificationCenter.default.post(name: .init("ControlRelayConnected"), object: nil)
-        }
         guard handoff == nil || op == "stop" || op == "resume" else { return }
         if let progress = command["progress"] as? Object {
           NotificationCenter.default.post(name: .init("ControlProgress"), object: progress)

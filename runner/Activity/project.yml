@@ -15,7 +15,7 @@ targets:
       path: Runner.plist
       properties:
         NSUserActivityTypes: [INSendMessageIntent]
-    sources: [Host.swift, Pairing.swift, AgentRing.swift, Approval.swift, Shared.swift, Assets.xcassets]
+    sources: [Host.swift, Startup.swift, Pairing.swift, AgentRing.swift, Approval.swift, Shared.swift, Assets.xcassets]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.example.iphonecontrol.xctrunner
       INFOPLIST_KEY_NSCameraUsageDescription: Scan the one-time pairing code for your relay.

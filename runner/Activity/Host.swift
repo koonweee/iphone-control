@@ -26,7 +26,9 @@ private func stamp(_ stage: String) {
   @Published var cancelled = false
   private var loaded = false
   private var generation = UUID()
-  private var watchdog: DispatchWorkItem?
+  private var watchdog: StartupWatchdog?
+  private var approvedAt = 0.0
+  private var bootstrapAt = 0.0
   private var ending = false
   var attention = false
   var label: String?
@@ -42,7 +44,6 @@ private func stamp(_ stage: String) {
     UNUserNotificationCenter.current().delegate = self
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(clipboardStatus), name: .init("ClipboardStatus"), object: nil)
-    center.addObserver(self, selector: #selector(didConnect), name: .init("ControlRelayConnected"), object: nil)
     center.addObserver(
       self, selector: #selector(stop), name: .init("LocalControlStop"), object: nil)
     center.addObserver(
@@ -50,7 +51,7 @@ private func stamp(_ stage: String) {
     center.addObserver(self, selector: #selector(finish), name: .init("ControlFinish"), object: nil)
     center.addObserver(self, selector: #selector(activate), name: UIApplication.didBecomeActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(activate), name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
-    center.addObserver(self, selector: #selector(ready), name: .init("ControlRunnerReady"), object: nil)
+    center.addObserver(self, selector: #selector(ready(_:)), name: .init("ControlRunnerReady"), object: nil)
     for item in Session.activities { Task { await item.end(nil, dismissalPolicy: .immediate) } }
   }
 
@@ -81,7 +82,7 @@ private func stamp(_ stage: String) {
     let stored: Data? = Data(relay.key.utf8)
     #endif
     guard !connected, !ending, approval == nil, let key = stored,
-      let tap = Approval(info, key: key, now: Int(Date().timeIntervalSince1970)),
+      let tap = Approval(info, key: key, now: Int(Date().timeIntervalSince1970), tapped: received),
       UserDefaults.standard.string(forKey: "consumed") != tap.nonce else { return }
     pending = tap
     if running { revoke() } else { activate() }
@@ -104,6 +105,7 @@ private func stamp(_ stage: String) {
         if response != nil { _ = await tap.signal("failed") }
         return
       }
+      approvedAt = ProcessInfo.processInfo.systemUptime
       display = hints
       guard var endpoint = URLComponents(url: tap.callback, resolvingAgainstBaseURL: false) else { revoke(); return }
       endpoint.scheme = "wss"
@@ -115,11 +117,17 @@ private func stamp(_ stage: String) {
     }
   }
 
-  @objc func ready() {
+  @objc func ready(_ note: Notification) {
     guard let tap = approval, running, !cancelled, !signalled else { return }
+    guard let opening = note.object as? Double else { revoke(); return }
+    watchdog?.cancel()
+    guard getenv("CONTROL_REVOKED") == nil else { return }
+    let marks = [approvedAt, bootstrapAt, opening, ProcessInfo.processInfo.systemUptime]
+      .map { Int(($0 - tap.tapped) * 1000) }
+    connected = true
     signalled = true
     Task {
-      let accepted = await tap.signal("ready")
+      let accepted = await tap.signal("ready", startup: marks)
       if accepted == nil && approval?.nonce == tap.nonce { revoke() }
     }
   }
@@ -144,47 +152,39 @@ private func stamp(_ stage: String) {
     activate()
   }
 
-  @objc func didConnect() {
-    if running && !cancelled { connected = true }
-  }
-
   private func startApproved(_ tap: Approval) {
     guard !running, !cancelled, !ending else { return }
     // Local standard presentation. Approval works without a Live Activity.
     let now = Int(Date().timeIntervalSince1970)
-    let attr = ControlAttributes(request: tap.nonce, deadline: now + 15)
+    let timer = StartupWatchdog()
+    let attr = ControlAttributes(request: tap.nonce)
     let initial = ControlAttributes.ContentState(phase: "connecting", started: now, label: nil, agent: tap.displayName, accent: display.accent)
     let item = try? Session.request(
-      attributes: attr, content: .init(state: initial, staleDate: Date(timeIntervalSince1970: Double(attr.deadline))),
+      attributes: attr, content: .init(state: initial, staleDate: Date().addingTimeInterval(15)),
       pushType: nil)
-    begin(item)
-  }
 
-  func begin(_ item: Session?) {
     generation = UUID()
     let session = generation
-    unsetenv("CONTROL_CONTACT")
     unsetenv("CONTROL_REVOKED")
     running = true
     current = item
     agent = item?.content.state.agent
     accent = item?.content.state.accent
-    if let item {
-      // XCTest can block the main thread before it connects.
-      // End the activity independently if no authenticated relay request arrives.
-      let timeout = max(0, Double(item.attributes.deadline) - Date().timeIntervalSince1970)
-      let activityID = item.id
-      let timeoutWork = DispatchWorkItem {
-        guard getenv("CONTROL_CONTACT") == nil else { return }
+    watchdog = timer
+    let activityID = item?.id
+    DispatchQueue.global().asyncAfter(deadline: timer.deadline) {
+      timer.expire {
         setenv("CONTROL_REVOKED", "1", 1)
-        Task.detached {
-          if let active = Session.activities.first(where: { $0.id == activityID }) {
-            await active.end(nil, dismissalPolicy: .immediate)
+        if let activityID {
+          Task.detached {
+            if let active = Session.activities.first(where: { $0.id == activityID }) {
+              await active.end(nil, dismissalPolicy: .immediate)
+            }
           }
         }
       }
-      watchdog = timeoutWork
-      DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timeoutWork)
+    }
+    if let item {
       Task {
         for await state in item.activityStateUpdates {
           guard session == generation, running, !ending else { break }
@@ -195,13 +195,11 @@ private func stamp(_ stage: String) {
         }
       }
     }
-    let deadline = item?.attributes.deadline ?? Int.max
     Timer.scheduledTimer(withTimeInterval: 0.001, repeats: false) { _ in
       MainActor.assumeIsolated {
         guard session == self.generation, self.running else { return }
-        if !self.cancelled
-          && deadline > Int(Date().timeIntervalSince1970)
-        {
+        if !self.cancelled && DispatchTime.now() < timer.deadline {
+          self.bootstrapAt = ProcessInfo.processInfo.systemUptime
           if self.loaded {
             NotificationCenter.default.post(name: .init("ControlResume"), object: nil)
             return

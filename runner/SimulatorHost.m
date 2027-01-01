@@ -36,7 +36,7 @@ extern void _XCTestMain(id, id, id, id);
         [self.mark.heightAnchor constraintEqualToConstant:112]
     ]];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(connected:)
-        name:@"ControlRelayConnected" object:nil];
+        name:@"ControlRunnerReady" object:nil];
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         self.mark.transform = CGAffineTransformMakeScale(0.88, 0.88);
         [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseOut

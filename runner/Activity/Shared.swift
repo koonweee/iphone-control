@@ -18,7 +18,6 @@ struct ControlAttributes: ActivityAttributes {
     }
   }
   let request: String
-  let deadline: Int
 }
 typealias Session = Activity<ControlAttributes>
 
