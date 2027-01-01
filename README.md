@@ -2,7 +2,10 @@
 
 Give any MCP-compatible agent, including a Codex thread or Dot, control of your iPhone using Skydive through your ChatGPT subscription.
 
-> **Quick demo** · Video coming soon.
+<p align="center">
+  <img src="docs/assets/demo.avif" width="340" alt="Dot requests approval, Skydive checks a Phone Lab order, and Dot confirms the total."><br>
+  <sub>Recorded on a real iPhone at 1× speed. The wait before approval was shortened.</sub>
+</p>
 
 Your agent sets the goal. Skydive watches the live screen and decides where to tap, scroll, and type across apps. You approve each session on your iPhone and can stop it at any time.
 
